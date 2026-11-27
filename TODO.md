@@ -6,6 +6,21 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 ---
 
+## 0. Main assignment: redundant control (current focus)
+
+One joystick remote, two controllers on the car; the standby takes over when the active one fails or loses communication; the two motor drivers are never enabled at the same time. Design: README, "Redundancy and failover". **The optional items below are paused.**
+
+- [x] Firmware: role from MAC, E1↔E2 UART link, takeover/handback logic, relay control on E2, control task with 1 s watchdog
+- [x] Gamepad sends to both controllers and reports each link
+- [x] Test builds: `-DIGNORE_GAMEPAD_AFTER_MS=…` (simulated radio loss), `-DBATTERY_TEST_EMPTY_V=…`
+- [ ] Wire E2, driver 2, relay module (STBY selector) and UART link
+- [ ] Choose the relay COM series resistor (6.6 kΩ or 10 kΩ)
+- [ ] Read E2's MAC; put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`
+- [ ] Verify the relay module's on level (`SELECT_RELAY_ON_LEVEL`) and that unpowered E2 = relay off
+- [ ] Run the failover tests in the README; check with a multimeter that only one STBY is ever high
+
+---
+
 ## 1. Safety & bugs
 
 - [x] 🔴 **The car can keep driving for up to 5 s with no commands.** All three safety stops are checked in `loop()`. `server.handleClient()` can block for up to 5 s (`HTTP_MAX_SEND_WAIT`) while it reads a request that stalls halfway or sends a response to a client that stopped answering, and the loop stops during that time. If a phone loses Wi-Fi in the middle of a request, the motors keep running until the wait ends.

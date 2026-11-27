@@ -1,11 +1,28 @@
+// RobotMain: firmware for BOTH car controllers.
+//
+// E1 (primary, PRIMARY_BASE_MAC) drives by default and hosts the web page.
+// E2 (standby, any other board) watches E1 over a UART link and takes over
+// when E1 fails or loses the gamepad, by switching the driver-select relay.
+//
+// Only one motor driver can ever be enabled: the relay routes the STBY
+// (enable) signal to driver 1 (relay off) OR driver 2 (relay on), never both.
+// E2 drives the relay; if E2 is unpowered, resetting or crashed, the relay is
+// off and driver 1 / E1 is in charge.
+//
+// Everything safety-related runs in controlTask(), which a hardware watchdog
+// monitors. loop() only serves the web page and prints status, so a slow web
+// client can never delay a takeover or a stop.
+
 #include <WiFi.h>
 #include <WebServer.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_mac.h>
+#include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <RobotProtocol.h>  // Shared with HandheldGamepad: channel, MACs, packet.
-#include "web_page.h"       // WEB_PAGE: the control page served at "/".
+#include "web_page.h"       // WEB_PAGE: the control page served at "/" (E1 only).
 
 const char *WIFI_NAME = "Robot-Car";
 const char *WIFI_PASSWORD = "robotcar123";
@@ -17,45 +34,76 @@ const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
 const unsigned long REMOTE_TIMEOUT_MS = 450;
 const unsigned long WEB_TIMEOUT_MS = 500;
 
-// TB6612FNG: PWMA, PWMB and STBY connect to ESP 3V3 for full speed.
-// VCC connects to ESP 3V3. VM connects to the 5V buck converter output.
-// AO1/AO2 = right motor, BO1/BO2 = left motor. All grounds are common.
+// ---- Pins -------------------------------------------------------------------
+// TB6612FNG (one per controller): PWMA/PWMB and VCC to that ESP's 3V3, VM to
+// the 5 V buck output, STBY from the driver-select relay (see README).
+// AO1/AO2 = right motor, BO1/BO2 = left motor; both drivers' outputs are wired
+// in parallel to the same two motors.
 const uint8_t RIGHT_AIN1 = 18;
 const uint8_t RIGHT_AIN2 = 19;
 const uint8_t LEFT_BIN1 = 20;
 const uint8_t LEFT_BIN2 = 21;
-const uint8_t RELAY_PIN = 22;
 // 1 = normal, -1 = motor wired the other way round. Set so that "forward"
 // spins both wheels forward instead of swapping the motor wires.
 const int8_t RIGHT_MOTOR_DIRECTION = -1;
 const int8_t LEFT_MOTOR_DIRECTION = 1;
 
-// Enforced by driveTask(), independent of loop(): the motors stop if no
-// drive command arrived for this long. Handheld repeats every 30 ms and the
-// web page every 150 ms, so this only fires when commands really stop.
+// E2 only: driver-select relay module input. Relay off = driver 1 (E1),
+// relay on = driver 2 (E2).
+const uint8_t SELECT_RELAY_PIN = 22;
+const uint8_t SELECT_RELAY_ON_LEVEL = LOW;  // Level on IN that switches the relay on.
+
+// UART link between E1 and E2: each board's GPIO16 (TX) to the other's GPIO17 (RX).
+const uint8_t LINK_TX_PIN = 16;
+const uint8_t LINK_RX_PIN = 17;
+const uint32_t LINK_BAUD = 115200;
+
+// ---- Timing -----------------------------------------------------------------
+const unsigned long CONTROL_PERIOD_MS = 10;
+// Backstop: the motors stop if the command they follow is older than this.
 const unsigned long MOTOR_TIMEOUT_MS = 500;
-const unsigned long DRIVE_TASK_PERIOD_MS = 10;
 // Every change between two directions reverses at least one motor. Coasting
 // this long first avoids the current spike of an instant reversal, which can
 // pull the 5 V rail down and reset the ESP.
 const unsigned long DIRECTION_CHANGE_PAUSE_MS = 100;
+const unsigned long LINK_SEND_INTERVAL_MS = 20;
+const unsigned long PEER_TIMEOUT_MS = 200;      // No frame for this long: peer has failed.
+const unsigned long TAKEOVER_CONFIRM_MS = 100;  // A switch condition must hold this long.
+const unsigned long SWITCH_HOLD_MS = 1000;      // Minimum time between relay switches.
+// Restart the board if controlTask stops running for this long.
+const uint32_t WATCHDOG_TIMEOUT_MS = 1000;
 
-WebServer server(80);
-bool remoteActive = false;
-unsigned long lastRemotePacketMs = 0;
-bool webActive = false;
-unsigned long lastWebCommandMs = 0;
-uint8_t lastRemoteCommand = 255;
-bool relayIsOn = false;
-uint32_t lastSenderSession = 0;
-uint8_t lastRelayPressCount = 0;
+// Declared before the first function: the Arduino build adds function
+// prototypes there, and setBatteryState() needs this type.
+enum BatteryState : uint8_t { BATTERY_NONE, BATTERY_OK, BATTERY_LOW, BATTERY_EMPTY };
+
+// ---- Role -------------------------------------------------------------------
+bool isPrimary = false;  // Set in setup() from the base MAC.
+
+const char *roleName() {
+  return isPrimary ? "E1/primary" : "E2/standby";
+}
+
+// ---- Shared state -------------------------------------------------------------
+// Written by controlTask, read by loop() for the LED, status line and web page.
+volatile bool remoteActive = false;   // Gamepad packets arriving.
+volatile bool webInControl = false;   // Web page is driving (E1 only).
+volatile bool isActive = false;       // This controller's commands reach the motors.
+volatile bool relayEngaged = false;   // E2: relay on, driver 2 enabled.
+volatile bool peerAlive = false;      // Link frames arriving from the other controller.
+volatile uint8_t peerFlags = 0;
+volatile uint8_t appliedCommand = CMD_STOP;  // What this controller's motor pins do.
+volatile uint32_t safetyStopCount = 0;
+volatile uint32_t takeoverCount = 0;
 bool radioFailed = false;
-bool driveTaskFailed = false;
+bool controlTaskFailed = false;
 unsigned long lastSafetyStopMs = 0;
 const unsigned long SAFETY_STOP_LED_MS = 1000;
 
 // ---- Battery ----------------------------------------------------------------
 // 2S pack through a divider: battery + -> 10 k -> GPIO0 -> 3.3 k -> GND.
+// Only E1 has the divider; on E2 the pin reads as "none" and it relies on
+// E1's battery flag over the link instead.
 const uint8_t BATTERY_PIN = 0;
 const float BATTERY_DIVIDER = (10000.0f + 3300.0f) / 3300.0f;  // 8.4 V -> 2.08 V
 // Set to (multimeter voltage / shown voltage) if the reading is off.
@@ -76,10 +124,9 @@ const unsigned long BATTERY_SAMPLE_MS = 100;
 const unsigned long BATTERY_ARM_MS = 2000;
 const unsigned long BATTERY_EMPTY_MS = 3000;  // Ignore short dips when the motors start.
 
-enum BatteryState : uint8_t { BATTERY_NONE, BATTERY_OK, BATTERY_LOW, BATTERY_EMPTY };
 BatteryState batteryState = BATTERY_NONE;
 float batteryVolts = 0;
-volatile bool batteryEmpty = false;  // Read by driveTask: keeps the motors off.
+volatile bool batteryEmpty = false;  // Own measurement, or reported by the peer.
 
 const char *batteryStateName() {
   switch (batteryState) {
@@ -93,7 +140,7 @@ const char *batteryStateName() {
 void setBatteryState(BatteryState next) {
   if (next == batteryState) return;
   batteryState = next;
-  batteryEmpty = next == BATTERY_EMPTY;
+  if (next == BATTERY_EMPTY) batteryEmpty = true;
   Serial.printf("Battery %s (%.2f V)%s\n", batteryStateName(), batteryVolts,
                 next == BATTERY_EMPTY ? ": motors disabled until restart" : "");
 }
@@ -151,39 +198,45 @@ void setLed(uint8_t red, uint8_t green, uint8_t blue) {
   rgbLedWrite(RGB_BUILTIN, red, green, blue);
 }
 
-// Red = error, magenta = safety stop (1 s), blue = web control,
+// Blinking red = battery empty, red = error, magenta = safety stop (1 s),
+// white = standing by (the other controller drives), blue = web control,
 // green = gamepad connected, yellow = waiting for a controller.
-// Blinking red = battery empty, flickering off once a second = battery low.
+// Flickering off once a second = battery low.
 void updateStatusLed() {
   unsigned long now = millis();
   uint8_t r, g, b;
-  if (batteryState == BATTERY_EMPTY) {
+  if (batteryEmpty) {
     bool on = (now / 250) % 2 == 0;
     r = on ? LED_LEVEL : 0; g = 0; b = 0;
   }
-  else if (radioFailed || driveTaskFailed) { r = LED_LEVEL; g = 0; b = 0; }
+  else if (radioFailed || controlTaskFailed) { r = LED_LEVEL; g = 0; b = 0; }
   else if (lastSafetyStopMs != 0 && now - lastSafetyStopMs < SAFETY_STOP_LED_MS) {
     r = LED_LEVEL; g = 0; b = LED_LEVEL;
   }
-  else if (webActive) { r = 0; g = 0; b = LED_LEVEL; }
+  else if (!isActive) { r = LED_LEVEL / 2; g = LED_LEVEL / 2; b = LED_LEVEL / 2; }
+  else if (webInControl) { r = 0; g = 0; b = LED_LEVEL; }
   else if (remoteActive) { r = 0; g = LED_LEVEL; b = 0; }
   else { r = LED_LEVEL; g = LED_LEVEL * 2 / 3; b = 0; }
   if (batteryState == BATTERY_LOW && now % 1000 < 200) r = g = b = 0;
   setLed(r, g, b);
 }
 
+// ---- Gamepad input ------------------------------------------------------------
 struct RemotePacket {
   ControlPacket control;
   unsigned long receivedAtMs;
 };
 QueueHandle_t remoteQueue;
 
-// Sent by HandheldGamepad (ControlPacket in RobotProtocol.h).
 // Written by onRemotePacket (Wi-Fi task), logged by loop().
 volatile uint32_t rejectedPacketCount = 0;
 uint8_t lastRejectedMac[6] = {};
 
 void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int length) {
+#ifdef IGNORE_GAMEPAD_AFTER_MS
+  // Test build: simulate this controller losing the gamepad (radio failure).
+  if (millis() > IGNORE_GAMEPAD_AFTER_MS) return;
+#endif
   if (memcmp(info->src_addr, GAMEPAD_MAC, 6) != 0) {
     memcpy(lastRejectedMac, info->src_addr, 6);
     rejectedPacketCount = rejectedPacketCount + 1;
@@ -197,31 +250,21 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
   xQueueOverwrite(remoteQueue, &packet);
 }
 
-// ---- Drive control --------------------------------------------------------
-// Only driveTask() writes the motor pins. Everything else calls requestDrive(),
-// which records the wanted command and when it was asked for. Because
-// driveTask() runs on its own, the safety timeout still works while loop() is
-// blocked, e.g. for up to 5 s while the web server reads a request that
-// stalls halfway or sends a response to a client that stopped answering.
-portMUX_TYPE driveLock = portMUX_INITIALIZER_UNLOCKED;
-uint8_t requestedCommand = CMD_STOP;
-unsigned long requestedAtMs = 0;
-volatile uint32_t safetyStopCount = 0;  // Incremented by driveTask, logged by loop.
-volatile uint8_t appliedCommand = CMD_STOP;  // What the motors are doing now (driveTask).
+// ---- Web input (E1) -------------------------------------------------------------
+// Web handlers run in loop(); they only record the request for controlTask.
+portMUX_TYPE webLock = portMUX_INITIALIZER_UNLOCKED;
+uint8_t webCommand = CMD_STOP;
+unsigned long webCommandAtMs = 0;  // 0 = web not in control.
 
-
-void requestDrive(uint8_t command) {
+void requestWebDrive(uint8_t command) {
   unsigned long now = millis();
-  portENTER_CRITICAL(&driveLock);
-  requestedCommand = command;
-  requestedAtMs = now;
-  portEXIT_CRITICAL(&driveLock);
+  portENTER_CRITICAL(&webLock);
+  webCommand = command;
+  webCommandAtMs = command == CMD_STOP ? 0 : now;  // Stop hands control back.
+  portEXIT_CRITICAL(&webLock);
 }
 
-void stopRobot() {
-  requestDrive(CMD_STOP);
-}
-
+// ---- Motor output -------------------------------------------------------------
 // TB6612FNG direction inputs: HIGH/LOW and LOW/HIGH spin opposite ways.
 // Both LOW lets the wheel coast to a stop.
 void setMotor(uint8_t pin1, uint8_t pin2, int8_t direction) {
@@ -240,25 +283,178 @@ void writeMotors(uint8_t command) {
   setMotor(LEFT_BIN1, LEFT_BIN2, left * LEFT_MOTOR_DIRECTION);
 }
 
-void driveTask(void *) {
+void setSelectRelay(bool on) {
+  digitalWrite(SELECT_RELAY_PIN, on ? SELECT_RELAY_ON_LEVEL : !SELECT_RELAY_ON_LEVEL);
+}
+
+// ---- E1 <-> E2 link -------------------------------------------------------------
+// 4-byte frame every 20 ms: magic, flags, sequence, check byte.
+const uint8_t LINK_MAGIC = 0xC3;
+enum LinkFlag : uint8_t {
+  LINK_HAS_GAMEPAD = 1,    // Gamepad packets arriving at the sender.
+  LINK_ACTIVE = 2,         // Sender's commands reach the motors.
+  LINK_BATTERY_EMPTY = 4,  // Sender measured an empty battery: nobody may drive.
+};
+
+uint8_t linkCheck(uint8_t flags, uint8_t seq) {
+  return LINK_MAGIC ^ flags ^ seq ^ 0x5A;
+}
+
+void sendLinkFrame(uint8_t flags) {
+  static uint8_t seq = 0;
+  seq++;
+  uint8_t frame[4] = {LINK_MAGIC, flags, seq, linkCheck(flags, seq)};
+  Serial1.write(frame, sizeof(frame));
+}
+
+// Reads all available bytes; returns true if at least one valid frame arrived.
+bool readLinkFrames(uint8_t &flags) {
+  static uint8_t buffer[4];
+  static uint8_t count = 0;
+  bool received = false;
+  while (Serial1.available()) {
+    uint8_t byte = Serial1.read();
+    if (count == 0 && byte != LINK_MAGIC) continue;  // Resynchronize on the magic byte.
+    buffer[count++] = byte;
+    if (count < sizeof(buffer)) continue;
+    if (buffer[3] == linkCheck(buffer[1], buffer[2])) {
+      flags = buffer[1];
+      received = true;
+      count = 0;
+    } else {
+      // Bad frame (e.g. boot messages on the UART): drop the first byte and
+      // look for the magic byte again in the rest.
+      memmove(buffer, buffer + 1, 3);
+      count = 3;
+      while (count > 0 && buffer[0] != LINK_MAGIC) {
+        memmove(buffer, buffer + 1, count - 1);
+        count--;
+      }
+    }
+  }
+  return received;
+}
+
+// ---- Control task -------------------------------------------------------------
+// Decides who drives, switches the relay (E2), follows the gamepad or web
+// page, and writes the motor pins. Runs every 10 ms, watched by the watchdog.
+void controlTask(void *) {
+  esp_task_wdt_add(nullptr);
+
+  uint8_t remoteCommand = CMD_STOP;
+  unsigned long lastRemotePacketMs = 0;
+  unsigned long lastPeerFrameMs = 0;
+  unsigned long lastLinkSendMs = 0;
+  unsigned long switchWantedSinceMs = 0;
+  unsigned long lastSwitchMs = 0;
+  bool wasWebInControl = false;
   uint8_t current = CMD_STOP;
   unsigned long stoppedAtMs = 0;
-  for (;;) {
-    portENTER_CRITICAL(&driveLock);
-    uint8_t command = requestedCommand;
-    unsigned long requestedAt = requestedAtMs;
-    portEXIT_CRITICAL(&driveLock);
 
-    if (batteryEmpty) command = CMD_STOP;  // Protect the cells.
-    if (command != CMD_STOP && millis() - requestedAt > MOTOR_TIMEOUT_MS) {
-      if (current != CMD_STOP) safetyStopCount = safetyStopCount + 1;
+  for (;;) {
+    esp_task_wdt_reset();
+    unsigned long now = millis();
+
+    // -- Gamepad
+    RemotePacket packet;
+    if (remoteQueue != nullptr && xQueueReceive(remoteQueue, &packet, 0) == pdTRUE &&
+        now - packet.receivedAtMs <= REMOTE_TIMEOUT_MS) {
+      if (!remoteActive) Serial.println("Gamepad connected");
+      remoteActive = true;
+      lastRemotePacketMs = packet.receivedAtMs;
+      remoteCommand = packet.control.command;
+    }
+    if (remoteActive && now - lastRemotePacketMs > REMOTE_TIMEOUT_MS) {
+      remoteActive = false;
+      if (remoteCommand != CMD_STOP && isActive) safetyStopCount = safetyStopCount + 1;
+      remoteCommand = CMD_STOP;
+      Serial.println("Gamepad signal lost");
+    }
+
+    // -- Link to the other controller
+    uint8_t flags;
+    if (readLinkFrames(flags)) {
+      if (!peerAlive) Serial.printf("Link to %s OK\n", isPrimary ? "E2" : "E1");
+      peerAlive = true;
+      peerFlags = flags;
+      lastPeerFrameMs = now;
+      if (flags & LINK_BATTERY_EMPTY) {
+        if (!batteryEmpty) Serial.println("Peer reports battery empty: motors disabled");
+        batteryEmpty = true;
+      }
+    }
+    if (peerAlive && now - lastPeerFrameMs > PEER_TIMEOUT_MS) {
+      peerAlive = false;
+      peerFlags = 0;
+      Serial.printf("Link to %s LOST\n", isPrimary ? "E2" : "E1");
+    }
+    bool peerHasGamepad = peerAlive && (peerFlags & LINK_HAS_GAMEPAD);
+    bool peerIsActive = peerAlive && (peerFlags & LINK_ACTIVE);
+
+    // -- Who drives
+    if (isPrimary) {
+      // E1 drives unless E2 says it has taken over. If E2 is silent, E1 keeps
+      // driving: a dead E2 can't hold the relay on.
+      isActive = !peerIsActive;
+    } else {
+      // E2 takes over when E1 is silent or has lost the gamepad, as long as E2
+      // itself hears the gamepad. It hands back only if it loses the gamepad
+      // while E1 still has it.
+      bool wantEngaged = relayEngaged ? !(!remoteActive && peerHasGamepad)
+                                      : remoteActive && !peerHasGamepad;
+      if (wantEngaged == relayEngaged) {
+        switchWantedSinceMs = 0;
+      } else if (switchWantedSinceMs == 0) {
+        switchWantedSinceMs = now;
+      } else if (now - switchWantedSinceMs >= TAKEOVER_CONFIRM_MS &&
+                 now - lastSwitchMs >= SWITCH_HOLD_MS) {
+        relayEngaged = wantEngaged;
+        setSelectRelay(relayEngaged);
+        lastSwitchMs = now;
+        switchWantedSinceMs = 0;
+        if (relayEngaged) {
+          takeoverCount = takeoverCount + 1;
+          Serial.printf("TAKEOVER: E2 drives (E1 %s)\n",
+                        peerAlive ? "lost the gamepad" : "not responding");
+        } else {
+          Serial.println("HANDBACK: E1 drives (E2 lost the gamepad)");
+        }
+      }
+      isActive = relayEngaged;
+    }
+
+    // -- Tell the other controller how we are
+    if (now - lastLinkSendMs >= LINK_SEND_INTERVAL_MS) {
+      lastLinkSendMs = now;
+      sendLinkFrame((remoteActive ? LINK_HAS_GAMEPAD : 0) | (isActive ? LINK_ACTIVE : 0) |
+                    (batteryEmpty ? LINK_BATTERY_EMPTY : 0));
+    }
+
+    // -- What to drive
+    portENTER_CRITICAL(&webLock);
+    uint8_t web = webCommand;
+    unsigned long webAt = webCommandAtMs;
+    portEXIT_CRITICAL(&webLock);
+    bool webNow = webAt != 0 && now - webAt <= WEB_TIMEOUT_MS;
+    if (wasWebInControl && !webNow && webAt != 0 && isActive) {
+      safetyStopCount = safetyStopCount + 1;  // Web commands stopped arriving.
+    }
+    wasWebInControl = webNow;
+    webInControl = webNow;
+
+    uint8_t command = CMD_STOP;
+    unsigned long commandAt = now;
+    if (webNow) { command = web; commandAt = webAt; }
+    else if (remoteActive) { command = remoteCommand; commandAt = lastRemotePacketMs; }
+    if (!isActive || batteryEmpty) command = CMD_STOP;  // Standby, or protect the cells.
+    if (command != CMD_STOP && now - commandAt > MOTOR_TIMEOUT_MS) {
+      safetyStopCount = safetyStopCount + 1;
       command = CMD_STOP;
     }
-    unsigned long now = millis();
+
+    // -- Motor pins, with a pause before any change of direction
     if (command != current) {
       if (current != CMD_STOP) {
-        // Stopping, or changing direction: stop first. A new direction is
-        // applied on a later tick, once the pause has passed.
         writeMotors(CMD_STOP);
         current = CMD_STOP;
         appliedCommand = CMD_STOP;
@@ -269,20 +465,12 @@ void driveTask(void *) {
         appliedCommand = command;
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(DRIVE_TASK_PERIOD_MS));
+    vTaskDelay(pdMS_TO_TICKS(CONTROL_PERIOD_MS));
   }
 }
 
-// This relay module is active LOW: LOW = relay ON, HIGH = relay OFF.
-void relayOn() {
-  digitalWrite(RELAY_PIN, LOW);
-  relayIsOn = true;
-}
-
-void relayOff() {
-  digitalWrite(RELAY_PIN, HIGH);
-  relayIsOn = false;
-}
+// ---- Web server (E1) -------------------------------------------------------------
+WebServer server(80);
 
 void sendOk() {
   server.send(204);
@@ -291,34 +479,25 @@ void sendOk() {
 // Every request from the web page carries the page's random id (sid) and an
 // increasing counter (seq). Requests use separate connections and can arrive
 // out of order, so a late "forward" could otherwise restart the car after
-// "stop". Drive and relay commands are ordered separately, so a relay click
-// can never cause an older stop to be ignored.
+// "stop".
 String lastWebSession;
 uint32_t lastDriveSeq = 0;
-uint32_t lastRelaySeq = 0;
 
-bool isFreshWebRequest(uint32_t &lastSeq) {
+bool isFreshWebRequest() {
   String session = server.arg("sid");
   if (session.isEmpty()) return true;  // Manual request (e.g. curl): no ordering.
   uint32_t seq = strtoul(server.arg("seq").c_str(), nullptr, 10);
   if (session != lastWebSession) {  // Page reloaded or another device.
     lastWebSession = session;
     lastDriveSeq = 0;
-    lastRelaySeq = 0;
   }
-  if (seq <= lastSeq) return false;
-  lastSeq = seq;
+  if (seq <= lastDriveSeq) return false;
+  lastDriveSeq = seq;
   return true;
 }
 
 void webMove(uint8_t command) {
-  if (!isFreshWebRequest(lastDriveSeq)) {
-    sendOk();
-    return;
-  }
-  webActive = true;
-  lastWebCommandMs = millis();
-  requestDrive(command);
+  if (isFreshWebRequest()) requestWebDrive(command);
   sendOk();
 }
 
@@ -327,9 +506,22 @@ void handleRoot() {
 }
 
 const char *controlSource() {
-  if (webActive) return "web";
+  if (!isActive) return "standby";
+  if (webInControl) return "web";
   if (remoteActive) return "gamepad";
   return "none";
+}
+
+// Which driver is enabled, as far as this controller knows.
+const char *enabledDriver() {
+  if (isPrimary) return isActive ? "E1" : "E2";
+  return relayEngaged ? "E2" : "E1";
+}
+
+const char *peerState() {
+  if (!peerAlive) return "lost";
+  if (peerFlags & LINK_ACTIVE) return (peerFlags & LINK_HAS_GAMEPAD) ? "active,gamepad" : "active";
+  return (peerFlags & LINK_HAS_GAMEPAD) ? "standby,gamepad" : "standby";
 }
 
 // One line every STATUS_INTERVAL_MS, so the state can be checked at any time.
@@ -337,144 +529,120 @@ void printStatus() {
   static unsigned long lastStatusMs = 0;
   if (millis() - lastStatusMs < STATUS_INTERVAL_MS) return;
   lastStatusMs = millis();
-  Serial.printf("STATUS control=%s motors=%s relay=%s gamepad=%s battery=%.2fV(%s) "
-                "safetyStops=%lu rejected=%lu uptime=%lus\n",
-                controlSource(), commandName(appliedCommand), relayIsOn ? "on" : "off",
-                remoteActive ? "connected" : "none", batteryVolts, batteryStateName(),
-                (unsigned long)safetyStopCount,
+  Serial.printf("STATUS role=%s driver=%s peer=%s control=%s motors=%s gamepad=%s "
+                "battery=%.2fV(%s) takeovers=%lu safetyStops=%lu rejected=%lu uptime=%lus\n",
+                roleName(), enabledDriver(), peerState(), controlSource(),
+                commandName(appliedCommand), remoteActive ? "connected" : "none",
+                batteryVolts, batteryEmpty ? "empty" : batteryStateName(),
+                (unsigned long)takeoverCount, (unsigned long)safetyStopCount,
                 (unsigned long)rejectedPacketCount, millis() / 1000);
 }
 
 // JSON for the web page's status bar. Same fields as the serial status line.
 void handleStatus() {
-  char json[300];
+  char json[360];
   snprintf(json, sizeof(json),
-           "{\"control\":\"%s\",\"motors\":\"%s\",\"relay\":%s,\"gamepad\":%s,"
-           "\"battery\":%.2f,\"batteryState\":\"%s\","
-           "\"safetyStops\":%lu,\"rejected\":%lu,\"uptime\":%lu}",
-           controlSource(), commandName(appliedCommand), relayIsOn ? "true" : "false",
-           remoteActive ? "true" : "false", batteryVolts, batteryStateName(),
-           (unsigned long)safetyStopCount,
-           (unsigned long)rejectedPacketCount, millis() / 1000);
+           "{\"role\":\"%s\",\"driver\":\"%s\",\"peer\":\"%s\",\"control\":\"%s\","
+           "\"motors\":\"%s\",\"gamepad\":%s,\"battery\":%.2f,\"batteryState\":\"%s\","
+           "\"takeovers\":%lu,\"safetyStops\":%lu,\"rejected\":%lu,\"uptime\":%lu}",
+           roleName(), enabledDriver(), peerState(), controlSource(),
+           commandName(appliedCommand), remoteActive ? "true" : "false", batteryVolts,
+           batteryEmpty ? "empty" : batteryStateName(), (unsigned long)takeoverCount,
+           (unsigned long)safetyStopCount, (unsigned long)rejectedPacketCount, millis() / 1000);
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
 
+// ---- Setup / loop -------------------------------------------------------------
 void setup() {
+  // Motor pins low and the relay off before anything else. (A pin made an
+  // output starts LOW for a few microseconds - far too short for the relay.)
+  pinMode(RIGHT_AIN1, OUTPUT);
+  pinMode(RIGHT_AIN2, OUTPUT);
+  pinMode(LEFT_BIN1, OUTPUT);
+  pinMode(LEFT_BIN2, OUTPUT);
+  writeMotors(CMD_STOP);
+
+  uint8_t baseMac[6];
+  esp_read_mac(baseMac, ESP_MAC_BASE);
+  isPrimary = memcmp(baseMac, PRIMARY_BASE_MAC, 6) == 0;
+  if (!isPrimary) {
+    pinMode(SELECT_RELAY_PIN, OUTPUT);
+    setSelectRelay(false);
+  }
+
   Serial.begin(115200);
   // Give a serial monitor a moment to connect so the boot messages are seen.
   // Without USB this just delays startup by STARTUP_SERIAL_WAIT_MS.
   unsigned long serialWaitStart = millis();
   while (!Serial && millis() - serialWaitStart < STARTUP_SERIAL_WAIT_MS) delay(10);
+  Serial.printf("Role: %s (base MAC %02x:%02x:%02x:%02x:%02x:%02x)\n", roleName(),
+                baseMac[0], baseMac[1], baseMac[2], baseMac[3], baseMac[4], baseMac[5]);
+#ifdef BATTERY_TEST_EMPTY_V
+  Serial.printf("TEST BUILD: battery cutoff at %.2f V - not for driving\n", BATTERY_EMPTY_V);
+#endif
+#ifdef IGNORE_GAMEPAD_AFTER_MS
+  Serial.printf("TEST BUILD: ignoring the gamepad after %lu s\n",
+                (unsigned long)(IGNORE_GAMEPAD_AFTER_MS / 1000));
+#endif
 
-  pinMode(RIGHT_AIN1, OUTPUT);
-  pinMode(RIGHT_AIN2, OUTPUT);
-  pinMode(LEFT_BIN1, OUTPUT);
-  pinMode(LEFT_BIN2, OUTPUT);
-  pinMode(RELAY_PIN, OUTPUT);
-  writeMotors(CMD_STOP);
-  relayOff();
+  Serial1.begin(LINK_BAUD, SERIAL_8N1, LINK_RX_PIN, LINK_TX_PIN);
 
-  // Priority 2: above loop() (1), below the Wi-Fi stack.
-  if (xTaskCreate(driveTask, "drive", 2048, nullptr, 2, nullptr) != pdPASS) {
-    // Motors stay off: nothing else writes the motor pins.
-    Serial.println("Drive task failed to start; motors disabled");
-    driveTaskFailed = true;
+  // E1: soft AP for the web page. E2: station mode, no network of its own.
+  // Both receive ESP-NOW on RADIO_CHANNEL.
+  if (isPrimary) {
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, RADIO_CHANNEL);
+  } else {
+    WiFi.mode(WIFI_STA);
+    WiFi.setChannel(RADIO_CHANNEL);
   }
-
-  // The car hosts the web page and receives ESP-NOW on this same channel.
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, RADIO_CHANNEL);
+  esp_wifi_set_ps(WIFI_PS_NONE);
 
   remoteQueue = xQueueCreate(1, sizeof(RemotePacket));
   if (remoteQueue != nullptr && esp_now_init() == ESP_OK) {
     esp_now_register_recv_cb(onRemotePacket);
-    Serial.println("Handheld receiver ready");
-#ifdef BATTERY_TEST_EMPTY_V
-  Serial.printf("TEST BUILD: battery cutoff at %.2f V - not for driving\n", BATTERY_EMPTY_V);
-#endif
+    Serial.println("Gamepad receiver ready");
   } else {
-    Serial.println("Handheld receiver failed to start");
+    Serial.println("Gamepad receiver failed to start");
     radioFailed = true;
   }
+  // The gamepad sends to this address: PRIMARY_RADIO_MAC / STANDBY_RADIO_MAC
+  // in RobotProtocol.h must match.
+  Serial.printf("Radio MAC (gamepad sends here): %s\n",
+                isPrimary ? WiFi.softAPmacAddress().c_str() : WiFi.macAddress().c_str());
 
-  server.on("/", handleRoot);
-  server.on("/status", handleStatus);
-  server.on("/forward", []() { webMove(CMD_FORWARD); });
-  server.on("/backward", []() { webMove(CMD_BACKWARD); });
-  server.on("/left", []() { webMove(CMD_LEFT); });
-  server.on("/right", []() { webMove(CMD_RIGHT); });
-  server.on("/stop", []() {
-    if (isFreshWebRequest(lastDriveSeq)) {
-      webActive = false;
-      stopRobot();
-    }
-    sendOk();
-  });
-  server.on("/relay-on", []() {
-    if (isFreshWebRequest(lastRelaySeq)) relayOn();
-    sendOk();
-  });
-  server.on("/relay-off", []() {
-    if (isFreshWebRequest(lastRelaySeq)) relayOff();
-    sendOk();
-  });
-  server.begin();
+  // Restart the board if controlTask hangs. Only controlTask is watched: loop()
+  // can legitimately block for seconds in the web server.
+  esp_task_wdt_config_t watchdog = {WATCHDOG_TIMEOUT_MS, 0, true};
+  if (esp_task_wdt_reconfigure(&watchdog) != ESP_OK) esp_task_wdt_init(&watchdog);
 
-  // The gamepad sends to this address: CAR_MAC in RobotProtocol.h must match.
-  Serial.printf("Car radio MAC (soft AP): %s\n", WiFi.softAPmacAddress().c_str());
-  Serial.print("Open: http://");
-  Serial.println(WiFi.softAPIP());
+  // Priority 2: above loop() (1), below the Wi-Fi stack.
+  if (xTaskCreate(controlTask, "control", 4096, nullptr, 2, nullptr) != pdPASS) {
+    // No link frames are sent, so E2 takes over; this board's pins stay low.
+    Serial.println("Control task failed to start; this controller can't drive");
+    controlTaskFailed = true;
+  }
+
+  if (isPrimary) {
+    server.on("/", handleRoot);
+    server.on("/status", handleStatus);
+    server.on("/forward", []() { webMove(CMD_FORWARD); });
+    server.on("/backward", []() { webMove(CMD_BACKWARD); });
+    server.on("/left", []() { webMove(CMD_LEFT); });
+    server.on("/right", []() { webMove(CMD_RIGHT); });
+    server.on("/stop", []() { webMove(CMD_STOP); });
+    server.begin();
+    Serial.print("Open: http://");
+    Serial.println(WiFi.softAPIP());
+  }
 }
 
 void loop() {
-  RemotePacket packet;
-  if (remoteQueue != nullptr && xQueueReceive(remoteQueue, &packet, 0) == pdTRUE &&
-      millis() - packet.receivedAtMs <= REMOTE_TIMEOUT_MS) {
-    if (!remoteActive) Serial.println("Handheld connected");
-    remoteActive = true;
-    lastRemotePacketMs = packet.receivedAtMs;
-
-    if (packet.control.senderSession != lastSenderSession) {
-      // New handheld (or this car rebooted): adopt its current count so
-      // presses made before we heard it do not toggle the relay.
-      lastSenderSession = packet.control.senderSession;
-      lastRelayPressCount = packet.control.relayPressCount;
-    }
-    uint8_t newPresses = packet.control.relayPressCount - lastRelayPressCount;
-    if (newPresses != 0) {
-      if (newPresses % 2 == 1) {
-        if (relayIsOn) relayOff();
-        else relayOn();
-        Serial.println(relayIsOn ? "Relay ON" : "Relay OFF");
-      }
-      lastRelayPressCount = packet.control.relayPressCount;
-    }
-
-    if (packet.control.command != lastRemoteCommand) {
-      Serial.print("Handheld command: ");
-      Serial.println(packet.control.command);
-      lastRemoteCommand = packet.control.command;
-    }
-    if (!webActive) requestDrive(packet.control.command);
-  }
-
-  if (remoteActive && millis() - lastRemotePacketMs > REMOTE_TIMEOUT_MS) {
-    if (!webActive) stopRobot();
-    remoteActive = false;
-    lastRemoteCommand = 255;
-    Serial.println("Handheld signal lost; stopped");
-  }
-
-  if (webActive && millis() - lastWebCommandMs > WEB_TIMEOUT_MS) {
-    stopRobot();
-    webActive = false;
-  }
-
   static uint32_t loggedSafetyStops = 0;
   if (safetyStopCount != loggedSafetyStops) {
     loggedSafetyStops = safetyStopCount;
-    Serial.println("Safety stop: no drive command in time");
+    Serial.println("Safety stop: drive commands stopped arriving");
     lastSafetyStopMs = millis();
   }
 
@@ -494,6 +662,6 @@ void loop() {
   updateBattery();
   updateStatusLed();
   printStatus();
-  server.handleClient();
+  if (isPrimary) server.handleClient();
   delay(1);
 }

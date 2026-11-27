@@ -1,6 +1,6 @@
 // The control page served at "/" by RobotMain.
 // Talks to the car through /forward, /backward, /left, /right, /stop,
-// /relay-on, /relay-off (each with ?sid=&seq=) and polls /status.
+// (each with ?sid=&seq=) and polls /status. Served by E1 only.
 // static const: stays in flash instead of being copied onto the stack.
 #pragma once
 
@@ -52,10 +52,6 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
     .move:active, #stop:active { transform: translateY(3px); box-shadow: 0 1px currentColor; }
     .empty { visibility: hidden; }
     .key { margin-left: 5px; font-size: 12px; color: #bfdbfe; }
-    .relay { margin-top: 18px; display: flex; gap: 10px; }
-    .relay button { flex: 1; min-height: 46px; border: 0; border-radius: 12px; color: white; font-weight: bold; cursor: pointer; }
-    #relay-on { background: #16a34a; }
-    #relay-off { background: #475569; }
     .help { margin: 20px 0 0; font-size: 14px; color: #cbd5e1; }
     .status { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 0 0 18px; }
     .pill { padding: 5px 10px; border-radius: 999px; background: #334155; color: #cbd5e1; font-size: 13px; }
@@ -63,7 +59,7 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
     .pill.bad { background: #7f1d1d; color: #fecaca; }
     .pill.on { background: #166534; color: #dcfce7; }
     .pill.warn { background: #78350f; color: #fde68a; }
-    body.offline .pad, body.offline .relay { opacity: 0.4; }
+    body.offline .pad, body.standby .pad { opacity: 0.4; }
   </style>
 </head>
 <body>
@@ -75,7 +71,8 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
       <span id="st-control" class="pill">Control: &ndash;</span>
       <span id="st-motors" class="pill">Motors: &ndash;</span>
       <span id="st-gamepad" class="pill">Gamepad: &ndash;</span>
-      <span id="st-relay" class="pill">Relay: &ndash;</span>
+      <span id="st-driver" class="pill">Driver: &ndash;</span>
+      <span id="st-peer" class="pill">E2: &ndash;</span>
       <span id="st-battery" class="pill">Battery: &ndash;</span>
     </div>
     <div class="pad">
@@ -88,10 +85,6 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
       <div class="empty"></div>
       <button class="move" data-command="backward" aria-label="Backward">&darr;<span class="key">S</span></button>
       <div class="empty"></div>
-    </div>
-    <div class="relay">
-      <button id="relay-on" type="button">RELAY ON</button>
-      <button id="relay-off" type="button">RELAY OFF</button>
     </div>
     <p class="help">Release button to stop. Space also stops.</p>
   </main>
@@ -136,8 +129,6 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
       stop();
     });
 
-    document.getElementById('relay-on').addEventListener('click', () => send('relay-on'));
-    document.getElementById('relay-off').addEventListener('click', () => send('relay-off'));
 
     const keys = { KeyW: 'forward', KeyA: 'left', KeyS: 'backward', KeyD: 'right' };
     window.addEventListener('keydown', event => {
@@ -174,8 +165,13 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
         el('st-control').textContent = 'Control: ' + s.control;
         el('st-motors').textContent = 'Motors: ' + s.motors;
         el('st-gamepad').textContent = 'Gamepad: ' + (s.gamepad ? 'connected' : 'none');
-        el('st-relay').textContent = 'Relay: ' + (s.relay ? 'ON' : 'OFF');
-        el('st-relay').classList.toggle('on', s.relay);
+        // E1 serves this page; while E2 drives, web commands can't reach the motors.
+        const e2Drives = s.driver === 'E2';
+        el('st-driver').textContent = 'Driver: ' + s.driver + (e2Drives ? ' (web control off)' : '');
+        el('st-driver').className = 'pill' + (e2Drives ? ' warn' : ' ok');
+        el('st-peer').textContent = 'E2: ' + (s.peer === 'lost' ? 'not responding' : s.peer.replace(',', ', '));
+        el('st-peer').className = 'pill' + (s.peer === 'lost' ? ' bad' : '');
+        document.body.classList.toggle('standby', e2Drives);
         const battery = el('st-battery');
         battery.textContent = s.batteryState === 'none'
           ? 'Battery: none'

@@ -11,9 +11,19 @@ constexpr uint8_t RADIO_CHANNEL = 6;
 // The gamepad (G1): its base/station MAC. The car only accepts packets from it.
 constexpr uint8_t GAMEPAD_MAC[6] = {0x20, 0x6e, 0xf1, 0x09, 0xb1, 0xb4};
 
-// The car (E1): its soft-AP MAC (base MAC + 1), printed by the car at boot.
-// The gamepad sends directly to it, so the car's radio acknowledges each packet.
-constexpr uint8_t CAR_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa9};
+// The car has two controllers running the same RobotMain firmware.
+// E1 = primary: drives by default, hosts the web page (Wi-Fi soft AP).
+// E2 = standby: takes over through the driver-select relay when E1 fails.
+// A board is E1 if its base MAC is PRIMARY_BASE_MAC; any other board is E2.
+constexpr uint8_t PRIMARY_BASE_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa8};
+
+// Radio addresses the gamepad sends to (each controller acknowledges its copy).
+// E1 receives on its soft-AP MAC (base MAC + 1), E2 on its station MAC (= base
+// MAC). Both are printed by RobotMain at boot.
+constexpr uint8_t PRIMARY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa9};
+// TODO: fill in E2's MAC once it is connected. All zeros = not configured,
+// the gamepad then only sends to E1.
+constexpr uint8_t STANDBY_RADIO_MAC[6] = {0, 0, 0, 0, 0, 0};
 
 // Drive commands, as sent in ControlPacket::command.
 enum Command : uint8_t {
@@ -45,7 +55,8 @@ struct ControlPacket {
   uint8_t magic;            // PACKET_MAGIC
   uint8_t version;          // PACKET_VERSION
   uint8_t command;          // Command
-  uint8_t relayPressCount;  // Button presses so far (wraps at 255)
+  uint8_t relayPressCount;  // Button presses so far (wraps at 255). Currently unused:
+                            // the relay is now the driver selector.
   uint32_t senderSession;   // Random, new at every gamepad boot
 };
 static_assert(sizeof(ControlPacket) == 8, "ControlPacket layout changed: update PACKET_VERSION");

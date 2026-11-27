@@ -11,10 +11,11 @@
 const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BUTTON_PIN = 10;
-// Packets go directly to CAR_MAC (RobotProtocol.h), so the car's radio
-// confirms each one and the send callback tells us whether the car is receiving.
-// The link counts as lost if no packet was confirmed for this long
-// (one is sent every 30 ms).
+// Every packet goes directly to both car controllers (PRIMARY_RADIO_MAC and
+// STANDBY_RADIO_MAC in RobotProtocol.h), so either can drive if the other
+// fails. Each controller's radio confirms its copy, and the send callback
+// tells us which ones are receiving. A link counts as lost if no packet was
+// confirmed for this long (one is sent every 30 ms).
 const unsigned long LINK_TIMEOUT_MS = 300;
 const unsigned long NO_LINK_BLINK_MS = 250;
 // Readings at the ends of each axis, measured with JoystickCalibration
@@ -45,8 +46,11 @@ const unsigned long BUTTON_DEBOUNCE_MS = 25;
 const unsigned long SEND_CALLBACK_TIMEOUT_MS = 100;  // Resend if no send callback.
 
 bool radioReady = false;
-volatile bool sendReady = true;
-volatile unsigned long lastDeliveredMs = 0;  // Last packet the car confirmed.
+volatile uint8_t pendingSends = 0;  // Send confirmations still expected.
+uint8_t peerCount = 0;
+// Last packet each controller confirmed (written by the radio callback).
+volatile unsigned long lastDeliveredPrimaryMs = 0;
+volatile unsigned long lastDeliveredStandbyMs = 0;
 int centerX = 2048;
 int centerY = 2048;
 uint8_t relayPressCount = 0;
@@ -82,10 +86,22 @@ void setLed(uint8_t red, uint8_t green, uint8_t blue) {
 
 // Red = radio failed, white flash = relay button, cyan = sending a drive
 // command, green = ready with the stick centered.
-bool carLinkOk(unsigned long now) {
-  unsigned long delivered = lastDeliveredMs;  // Written by the radio callback.
+bool deliveredRecently(unsigned long delivered, unsigned long now) {
   if (delivered == 0) return false;
   return delivered >= now || now - delivered < LINK_TIMEOUT_MS;
+}
+
+bool primaryLinkOk(unsigned long now) { return deliveredRecently(lastDeliveredPrimaryMs, now); }
+bool standbyLinkOk(unsigned long now) { return deliveredRecently(lastDeliveredStandbyMs, now); }
+
+// The car can be driven as long as at least one controller receives us.
+bool carLinkOk(unsigned long now) {
+  return primaryLinkOk(now) || standbyLinkOk(now);
+}
+
+bool standbyConfigured() {
+  for (uint8_t b : STANDBY_RADIO_MAC) if (b != 0) return true;
+  return false;
 }
 
 // Red = radio failed, white flash = relay button, blinking yellow = the car
@@ -103,11 +119,14 @@ void updateStatusLed(unsigned long now) {
   else setLed(0, LED_LEVEL, 0);
 }
 
-// For a direct (non-broadcast) send, SUCCESS means the car's radio
-// acknowledged the packet.
+// Called once per controller. For a direct (non-broadcast) send, SUCCESS
+// means that controller's radio acknowledged the packet.
 void onRadioSent(const esp_now_send_info_t *info, esp_now_send_status_t status) {
-  if (status == ESP_NOW_SEND_SUCCESS) lastDeliveredMs = millis();
-  sendReady = true;
+  if (status == ESP_NOW_SEND_SUCCESS && info != nullptr && info->des_addr != nullptr) {
+    if (memcmp(info->des_addr, PRIMARY_RADIO_MAC, 6) == 0) lastDeliveredPrimaryMs = millis();
+    else if (memcmp(info->des_addr, STANDBY_RADIO_MAC, 6) == 0) lastDeliveredStandbyMs = millis();
+  }
+  if (pendingSends > 0) pendingSends = pendingSends - 1;
 }
 
 void readButton(unsigned long now) {
@@ -218,7 +237,21 @@ bool tryCalibrateCenter() {
 
 unsigned long radioFailedAtMs = 0;
 
-// Starts ESP-NOW and adds the car as a peer. Returns false on any failure.
+bool addPeer(const uint8_t *mac) {
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, mac, 6);
+  peer.channel = RADIO_CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  esp_err_t result = esp_now_add_peer(&peer);
+  if (result != ESP_OK) {
+    Serial.printf("ESP-NOW peer failed: %s\n", esp_err_to_name(result));
+    return false;
+  }
+  peerCount++;
+  return true;
+}
+
+// Starts ESP-NOW and adds both car controllers as peers. Returns false on any failure.
 // Build with -DSIMULATE_RADIO_FAILURE to test the failure handling.
 bool startRadio() {
 #ifdef SIMULATE_RADIO_FAILURE
@@ -231,14 +264,12 @@ bool startRadio() {
   }
   esp_now_register_send_cb(onRadioSent);
 
-  esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, CAR_MAC, 6);
-  peer.channel = RADIO_CHANNEL;
-  peer.ifidx = WIFI_IF_STA;
-  result = esp_now_add_peer(&peer);
-  if (result != ESP_OK) {
-    Serial.printf("ESP-NOW peer failed: %s\n", esp_err_to_name(result));
-    return false;
+  peerCount = 0;
+  if (!addPeer(PRIMARY_RADIO_MAC)) return false;
+  if (standbyConfigured()) {
+    if (!addPeer(STANDBY_RADIO_MAC)) return false;
+  } else {
+    Serial.println("STANDBY_RADIO_MAC not set: sending to E1 only");
   }
   return true;
 }
@@ -278,7 +309,7 @@ void setup() {
   }
 
   senderSession = esp_random();
-  Serial.println("Handheld ready. Button toggles relay.");
+  Serial.println("Handheld ready.");
 }
 
 void loop() {
@@ -295,8 +326,8 @@ void loop() {
     ESP.restart();
   }
   // If the send callback never arrives, do not stay silent forever.
-  if (!sendReady && now - lastSendMs >= SEND_CALLBACK_TIMEOUT_MS) sendReady = true;
-  if (!radioReady || !sendReady || now - lastSendMs < SEND_INTERVAL_MS) {
+  if (pendingSends > 0 && now - lastSendMs >= SEND_CALLBACK_TIMEOUT_MS) pendingSends = 0;
+  if (!radioReady || pendingSends > 0 || now - lastSendMs < SEND_INTERVAL_MS) {
     delay(1);
     return;
   }
@@ -304,25 +335,26 @@ void loop() {
   uint8_t command = stableCommand;
   ControlPacket packet = {PACKET_MAGIC, PACKET_VERSION, command, relayPressCount, senderSession};
 
-  sendReady = false;
+  pendingSends = peerCount;
   lastSendMs = now;
-  esp_err_t result = esp_now_send(CAR_MAC,
-                                  reinterpret_cast<const uint8_t *>(&packet),
+  // nullptr = send to every peer (E1 and, if configured, E2).
+  esp_err_t result = esp_now_send(nullptr, reinterpret_cast<const uint8_t *>(&packet),
                                   sizeof(packet));
   if (result != ESP_OK) {
-    sendReady = true;
+    pendingSends = 0;
     Serial.printf("Radio send error: %d\n", result);
   }
 
-  bool linkOk = carLinkOk(now);
-  static bool lastLinkOk = false;
-  if (linkOk != lastLinkOk) {
-    Serial.println(linkOk ? "Car link OK" : "Car link lost");
-    lastLinkOk = linkOk;
-  }
+  bool e1 = primaryLinkOk(now);
+  bool e2 = standbyLinkOk(now);
+  static bool lastE1 = false, lastE2 = false;
+  if (e1 != lastE1) Serial.println(e1 ? "E1 link OK" : "E1 link lost");
+  if (e2 != lastE2) Serial.println(e2 ? "E2 link OK" : "E2 link lost");
+  lastE1 = e1;
+  lastE2 = e2;
   if (command != lastCommand || now - lastStatusMs >= 2000) {
     Serial.printf("%s  X=%d Y=%d  link=%s\n", commandName(command), joystickX, joystickY,
-                  linkOk ? "ok" : "lost");
+                  e1 && e2 ? "E1+E2" : e1 ? "E1" : e2 ? "E2" : "lost");
     lastCommand = command;
     lastStatusMs = now;
   }

@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "inputs": [
     { "id": "sketch", "type": "pickString", "description": "Sketch",
-      "options": ["RobotMain", "HandheldGamepad"], "default": "RobotMain" },
+      "options": ["RobotMain", "HandheldGamepad", "JoystickCalibration"], "default": "RobotMain" },
     { "id": "port", "type": "promptString", "description": "Serial port",
       "default": "/dev/ttyACM0" }
   ],

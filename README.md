@@ -13,6 +13,7 @@ The car also has firmware support for a relay, which you toggle with the gamepad
 robot-car/
   RobotMain/RobotMain.ino              # firmware for the car
   HandheldGamepad/HandheldGamepad.ino  # firmware for the controller
+  JoystickCalibration/                 # one-off tool: measures the stick, suggests thresholds
   .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
 ```
 
@@ -177,6 +178,26 @@ Open the `robot-car` folder, then use **Terminal → Run Task…**:
 | **List boards** | Shows the connected boards and their ports |
 
 Close the serial monitor before uploading, because both need the same port.
+
+---
+
+## Joystick calibration
+
+`JoystickCalibration` is a separate sketch for the handheld (G1). It measures the stick and prints suggested settings for `HandheldGamepad`. Use it after replacing the joystick, or when the gamepad drives in the wrong direction or reacts too late or too early.
+
+1. Upload `JoystickCalibration` to G1 and open the serial monitor (115200 baud).
+2. Follow the prompts. Press the **gamepad button** after each step:
+   1. **Center:** let go of the stick. It takes 200 readings and rejects them if the stick moved.
+   2. **Range:** move the stick slowly around its edge a few times.
+   3. **Forward:** push it fully forward and hold it.
+   4. **Right:** push it fully right and hold it.
+3. Read the results:
+   - center, noise at rest and the range of each axis
+   - which way forward and right are, and whether that matches the code (forward = Y decreasing, right = X increasing). If not, it says what to change.
+   - suggested `MOVE_THRESHOLD` (45 % of the shortest travel from center) and `RELEASE_THRESHOLD` (25 %, but at least 3× the noise)
+4. Copy the suggested values into `HandheldGamepad.ino` and upload `HandheldGamepad` again.
+
+You don't need to copy the center: `HandheldGamepad` measures it at every boot.
 
 ---
 

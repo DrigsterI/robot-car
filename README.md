@@ -153,7 +153,7 @@ Battery − ─── Buck GND ─── E1 GND ─── TB6612FNG GND
 |---|---|---|
 | GPIO0 | Joystick **VRX** | Analog input |
 | GPIO1 | Joystick **VRY** | Analog input |
-| GPIO2 | Joystick **SW** (press the stick down) | Relay button. Uses the board's internal pull-up resistor |
+| GPIO10 | Joystick **SW** (press the stick down) | Relay button. Uses the board's internal pull-up resistor. Don't use GPIO8 (RGB LED, boot strapping) or GPIO12/13 (USB). |
 | 3V3 / GND | Joystick power | |
 | GPIO8 | Built-in RGB LED | Status LED |
 | GPIO9 | Board's **BOOT** button | Only used by `JoystickCalibration` |

@@ -3,10 +3,12 @@
 #include <esp_wifi.h>
 
 // Same wires as the first test: VRX=GPIO0, VRY=GPIO1, joystick power=3V3/GND.
-// Joystick SW (press the stick down) goes to GPIO2 and toggles the relay.
+// Joystick SW (press the stick down) goes to GPIO10 and toggles the relay.
+// Not GPIO8: that is the built-in RGB LED and a boot strapping pin.
+// Not GPIO12/13: those are the built-in USB's data lines.
 const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
-const uint8_t BUTTON_PIN = 2;
+const uint8_t BUTTON_PIN = 10;
 const uint8_t RADIO_CHANNEL = 6;  // Same as RobotMain.
 const uint8_t BROADCAST_ADDRESS[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 // Readings at the ends of each axis, measured with JoystickCalibration.

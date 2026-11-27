@@ -1,0 +1,72 @@
+# TODO
+
+Code review of `RobotMain` and `HandheldGamepad` (commit `bab2b9d`). Ordered by priority within each section.
+
+Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
+
+---
+
+## 1. Safety & bugs
+
+- [ ] 🔴 **The car can keep driving for up to 5 s with no commands.** All three safety stops are checked in `loop()`. `server.handleClient()` waits up to 5 s for a slow web client to send its request or receive its response (`HTTP_MAX_DATA_WAIT` / `HTTP_MAX_SEND_WAIT`), and the loop stops during that wait. If a phone loses Wi-Fi in the middle of a request, the motors keep running until the wait ends.
+  *Fix:* move the motor timeouts into their own FreeRTOS task (or an `esp_timer`) that stops the motors no matter what `loop()` is doing. Optionally also switch to an async web server or WebSocket (see 2.1).
+- [ ] 🔴 **A late "forward" request can restart the car after STOP.** Each web command is a separate `fetch()`, which can use its own TCP connection, so requests can arrive out of order. A "forward" that arrives just after "stop" drives the car again for up to 500 ms.
+  *Fix:* add a sequence number to each request (`/cmd?c=forward&seq=42`) and ignore anything older than the last one. A WebSocket also fixes this, because it keeps messages in order.
+- [ ] 🔴 **Instant reversal.** The web page can switch straight from forward to backward (hold W, press S) without stopping in between. The gamepad already stops first. Instant reversal causes a big current spike, which can reset E1.
+  *Fix:* in the car's firmware, stop the motors for about 50 ms before any change of direction, so it works for every input.
+- [ ] 🟡 **Any gamepad can take over.** The car accepts packets from any sender. Two gamepads, or anyone sending the same packet format, would take turns controlling it, and a different gamepad resets the relay press count.
+  *Fix:* lock onto the first sender's MAC address (`info->src_addr`) until it times out, or pair with a fixed MAC address.
+- [ ] 🟡 **The gamepad assumes its calibration worked.** If the stick is pushed during boot, the center is wrong and the car may drive as soon as the gamepad starts.
+  *Fix:* reject a center more than about ±400 away from 2048 (fall back to 2048 and print a warning), or wait until the stick reads steady.
+- [ ] 🟡 **The gamepad gives no feedback when its radio fails to start.** If `esp_now_init()` or `add_peer` fails, `setup()` returns and the gamepad does nothing, with no sign of it except on the serial port.
+  *Fix:* retry, or call `ESP.restart()` after a delay, and show the error on the LED (see 2.3).
+- [ ] ⚪ **The relay pin briefly goes LOW at boot.** `pinMode(RELAY_PIN, OUTPUT)` drives the pin LOW (relay ON) for a moment before `relayOff()` runs. It only lasts microseconds, too short to pull in the relay, but the correct order is `digitalWrite(RELAY_PIN, HIGH)` **before** `pinMode(..., OUTPUT)`.
+
+## 2. Improvements to current functionality
+
+### 2.1 Web control
+- [ ] 🟡 **Show status on the page.** Add a `/status` JSON endpoint (relay state, gamepad connected, who's in control, last command) and poll it, or push it over a WebSocket. Right now the page can't show whether the relay is on or whether the car is even reachable.
+- [ ] 🟡 **Show connection loss on the page.** If `fetch` fails or the status goes stale, grey out the controls and show "Disconnected".
+- [ ] 🟡 **Switch to a WebSocket** instead of a new HTTP request every 150 ms. It's lower latency, keeps messages in order and doesn't block the loop. This needs a library such as `ESPAsyncWebServer` / `AsyncTCP`, or `WebSockets` by Links2004.
+- [ ] 🟡 **Make the relay a single toggle button** that shows its current state, instead of separate ON/OFF buttons.
+- [ ] ⚪ **Keys interfere when several are held.** Releasing one key while holding another sends STOP. Track which keys are held and fall back to the one still held.
+- [ ] ⚪ **The page re-sends a command that's already active.** `start()` returns early if the command is already active, but the keyboard's auto-repeat still fires `keydown`. It's harmless, but the code could check `event.repeat`.
+
+### 2.2 Driving
+- [ ] 🟡 **Speed control.** Wire TB6612 **PWMA/PWMB** to GPIOs and use LEDC PWM. Then:
+  - send the joystick's actual position instead of 5 fixed commands (proportional speed and steering, diagonal driving)
+  - start the motors gradually, which also reduces the current spike from instant reversal (section 1)
+  - add a speed slider to the web page
+- [ ] 🟡 **Configurable stop mode.** Coasting (both inputs LOW) is used now. Braking (both HIGH) stops faster; make it an option.
+- [ ] 🟡 **Fix the left/right naming once tested.** Drive the car and see which way each command actually turns it. Then swap the bodies of `turnLeft()` and `turnRight()` so their names match, and remove the cross-mapping in `applyRemoteCommand()`.
+
+### 2.3 Feedback / telemetry
+- [ ] 🟡 **Status LED on both boards.** Most ESP32-C6 boards have a built-in RGB LED (`RGB_BUILTIN`, usually GPIO8; check yours). Examples:
+  - car: green = gamepad connected, blue = web control, red = radio failed
+  - gamepad: green = link OK, red = no link
+- [ ] 🟡 **Confirm the link back to the gamepad.** ESP-NOW broadcasts never get a delivery confirmation, so the gamepad can't tell whether the car hears it. Either the car sends a small reply packet (relay state, battery), or the gamepad sends directly to the car's MAC address, so `esp_now_send_status_t` actually shows whether delivery worked.
+- [ ] 🟡 **Measure the battery voltage.** Wire a resistor divider from the 2S pack to an ADC pin. Show the voltage on the web page and stop the motors below about 6.4 V (3.2 V per cell). This also makes up for the missing BMS cutoff.
+
+## 3. Cleanups
+
+- [ ] ⚪ **Replace the magic numbers** `0..4` for commands with an `enum class Command : uint8_t { Stop, Forward, Backward, Left, Right }` shared by both sketches. `commandName()` and the web routes can then use it.
+- [ ] ⚪ **One shared protocol header.** `ControlPacket`, the magic byte, the version, `RADIO_CHANNEL` and the command enum are copied in both sketches. Move them to a local library (for example `libraries/RobotProtocol/RobotProtocol.h`) and build with `arduino-cli compile --libraries libraries`. Add `static_assert(sizeof(ControlPacket) == 8)` so a change in size fails at compile time.
+- [ ] ⚪ **Remove the redundant timeout.** `MOTOR_TIMEOUT_MS` (700 ms) can never fire, because the 450 ms gamepad and 500 ms web timeouts always stop the car first. Remove it, or keep it as the single timeout in the separate safety task (first item in section 1).
+- [ ] ⚪ **Bundle the motor state.** Group `motorIsMoving`, `lastMoveCommandMs` and the four pin constants into a small `Motor`/`Drive` struct so the driving code has one place to live. This also makes adding a second driver later easier.
+- [ ] ⚪ **Move the web page out of the `.ino`.** Put the HTML in a `web_page.h` (still `static const char[]`) so `RobotMain.ino` holds only logic.
+- [ ] ⚪ **Name the timing constants consistently.** Use a `_MS` suffix everywhere and group all timing constants at the top of each file.
+- [ ] ⚪ **Move the Wi-Fi name and password into a `config.h`**, with a committed `config.example.h`, if the repository will ever be public.
+
+## 4. Tooling
+
+- [ ] ⚪ **Set up code completion in VSCodium.** Install the clangd extension and generate `compile_commands.json` with `arduino-cli compile --only-compilation-database --build-path build/<sketch>`. Then add a `.clangd` file pointing at it.
+- [ ] ⚪ **Compile check on every push.** A GitHub Actions workflow (`arduino/compile-sketches`) that builds both sketches for `esp32c6`.
+- [ ] ⚪ **Pin the core version** in the README (currently 4.0.0) so the project still builds after future core updates.
+
+## 5. Hardware (not code)
+
+- [ ] 🔴 Protected 18650 cells or a 2S BMS, plus a fuse and a power switch on the battery output.
+- [ ] 🔴 Set the buck converter to 5.0 V with a multimeter **before** connecting E1.
+- [ ] 🟡 ≥ 470 µF capacitor on the 5 V rail near the TB6612 VM pin.
+- [ ] 🟡 Don't power E1 from USB-C and the 5 V pin at the same time while flashing.
+- [ ] ⚪ Pull-up resistor (10 kΩ to 5 V/VCC) on the relay IN pin once the relay is connected, so it stays off during boot.

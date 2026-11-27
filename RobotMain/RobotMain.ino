@@ -8,6 +8,10 @@
 const char *WIFI_NAME = "Robot-Car";
 const char *WIFI_PASSWORD = "robotcar123";
 const uint8_t RADIO_CHANNEL = 6;  // Must match the handheld ESP.
+// Only packets from this gamepad (G1) are accepted. To use another gamepad,
+// put its MAC here: the car logs the MAC of every rejected sender.
+const uint8_t GAMEPAD_MAC[6] = {0x20, 0x6e, 0xf1, 0x09, 0xb1, 0xb4};
+const unsigned long REJECTED_LOG_INTERVAL_MS = 5000;
 const unsigned long REMOTE_TIMEOUT_MS = 450;
 const unsigned long WEB_TIMEOUT_MS = 500;
 
@@ -88,7 +92,16 @@ struct RemotePacket {
 QueueHandle_t remoteQueue;
 
 // Sent by HandheldGamepad. 0=stop, 1=forward, 2=backward, 3=left, 4=right.
+// Written by onRemotePacket (Wi-Fi task), logged by loop().
+volatile uint32_t rejectedPacketCount = 0;
+uint8_t lastRejectedMac[6] = {};
+
 void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int length) {
+  if (memcmp(info->src_addr, GAMEPAD_MAC, 6) != 0) {
+    memcpy(lastRejectedMac, info->src_addr, 6);
+    rejectedPacketCount = rejectedPacketCount + 1;
+    return;
+  }
   if (length != sizeof(ControlPacket)) return;
   RemotePacket packet;
   memcpy(&packet.control, data, sizeof(ControlPacket));
@@ -474,6 +487,19 @@ void loop() {
     loggedSafetyStops = safetyStopCount;
     Serial.println("Safety stop: no drive command in time");
     lastSafetyStopMs = millis();
+  }
+
+  static uint32_t loggedRejected = 0;
+  static unsigned long lastRejectedLogMs = 0;
+  if (rejectedPacketCount != loggedRejected &&
+      millis() - lastRejectedLogMs >= REJECTED_LOG_INTERVAL_MS) {
+    const uint8_t *mac = lastRejectedMac;
+    Serial.printf("Ignored %lu ESP-NOW packet(s) from unknown sender, last: "
+                  "%02x:%02x:%02x:%02x:%02x:%02x\n",
+                  (unsigned long)(rejectedPacketCount - loggedRejected),
+                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    loggedRejected = rejectedPacketCount;
+    lastRejectedLogMs = millis();
   }
 
   updateStatusLed();

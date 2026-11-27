@@ -14,8 +14,8 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
   *Fix:* add a sequence number to each request (`/cmd?c=forward&seq=42`) and ignore anything older than the last one. A WebSocket also fixes this, because it keeps messages in order.
 - [x] 🔴 **Instant reversal.** The web page can switch straight from forward to backward (hold W, press S) without stopping in between. The gamepad already stops first. Instant reversal causes a big current spike, which can reset E1.
   *Fix:* in the car's firmware, stop the motors for about 50 ms before any change of direction, so it works for every input.
-- [ ] 🟡 **Any gamepad can take over.** The car accepts packets from any sender. Two gamepads, or anyone sending the same packet format, would take turns controlling it, and a different gamepad resets the relay press count.
-  *Fix:* lock onto the first sender's MAC address (`info->src_addr`) until it times out, or pair with a fixed MAC address.
+- [x] 🟡 **Any gamepad can take over.** The car accepts packets from any sender. Two gamepads, or anyone sending the same packet format, would take turns controlling it, and a different gamepad resets the relay press count.
+  *Fix:* lock onto the first sender's MAC address (`info->src_addr`) until it times out, or pair with a fixed MAC address. **Done:** fixed MAC (`GAMEPAD_MAC`).
 - [ ] 🟡 **The gamepad assumes its calibration worked.** If the stick is pushed during boot, the center is wrong and the car may drive as soon as the gamepad starts.
   *Fix:* don't compare against 2048. This stick rests at about X=2553, Y=2522, roughly 500 above the ideal center. Instead, check that the 20 calibration readings are steady (max − min below ~100), and repeat the calibration until they are. Optionally also reject a center outside a wide range such as 1500–3200.
 - [ ] 🟡 **The gamepad gives no feedback when its radio fails to start.** If `esp_now_init()` or `add_peer` fails, `setup()` returns and the gamepad does nothing, with no sign of it except on the serial port.

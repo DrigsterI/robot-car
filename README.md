@@ -40,7 +40,7 @@ Directions: 0 = stop, 1 = forward, 2 = backward, 3 = left, 4 = right. Only one d
 |---|---|
 | Wi-Fi network | Creates its own network **`Robot-Car`**, password **`robotcar123`**, on channel 6 |
 | Web control | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive. **Space** or **STOP** stops. Separate buttons turn the relay on and off. |
-| Gamepad receiver | Listens for ESP-NOW messages on the same channel and ignores anything with the wrong ID byte, version or length |
+| Gamepad receiver | Listens for ESP-NOW messages on the same channel. **Only accepts packets from G1's MAC address** (`GAMEPAD_MAC` in `RobotMain`), and ignores anything with the wrong ID byte, version or length. Rejected senders are logged on the serial port at most every 5 s, with their MAC address. |
 | Who's in control | **The web page wins.** While web commands are arriving, the gamepad's movement commands are ignored. The gamepad's relay button still works. |
 | Motor control | TB6612FNG motor driver. Full speed only, no speed control. To stop, it switches the motors off and lets the wheels coast. Every change of direction first coasts for 100 ms (`DIRECTION_CHANGE_PAUSE_MS`), so the motors never reverse instantly. |
 
@@ -233,7 +233,7 @@ You don't need to copy the center: `HandheldGamepad` measures it at every boot.
 
 1. **The right motor is wired reversed.** `RIGHT_MOTOR_DIRECTION = -1` in `RobotMain` makes up for it. If you rewire a motor, flip its `*_MOTOR_DIRECTION` constant instead of changing the drive code.
 2. **The relay may click at power-on.** GPIO22 floats until `setup()` drives it HIGH, and the relay switches on when the pin is LOW. Add a pull-up resistor on IN if the click matters.
-3. **No authentication.** Anyone nearby who sends ESP-NOW broadcasts on channel 6 in the same format can drive the car. Anyone who knows the Wi-Fi password can use the web page.
+3. **Weak authentication.** The car only accepts gamepad packets from G1's MAC address, but a MAC address can be faked, so this keeps out other gamepads, not a determined attacker. Anyone who knows the Wi-Fi password can use the web page. **To use a different gamepad**, put its MAC into `GAMEPAD_MAC`. The car logs the MAC of any rejected sender, or you can read it with `udevadm info -q property -n /dev/ttyACM0 | grep ID_SERIAL_SHORT`.
 4. **Full speed only.** PWMA/PWMB are tied to 3V3. Connect them to GPIOs and use `analogWrite`/LEDC to get speed control.
 5. **The channel is fixed.** Both sketches use `RADIO_CHANNEL = 6`. Change it in both places, or the car won't hear the gamepad.
 6. **The message format is defined twice.** `ControlPacket` is copied in both sketches. If you change it in one, change it in the other and increase `version` in both.

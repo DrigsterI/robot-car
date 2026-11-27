@@ -3,7 +3,7 @@
 #include <esp_wifi.h>
 
 // Same wires as the first test: VRX=GPIO0, VRY=GPIO1, joystick power=3V3/GND.
-// Separate button goes between GPIO2 and GND. Joystick SW is unused.
+// Joystick SW (press the stick down) goes to GPIO2 and toggles the relay.
 const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BUTTON_PIN = 2;

@@ -2,32 +2,35 @@
 // HandheldGamepad to measure the joystick and get suggested settings.
 //
 // Open the serial monitor at 115200 baud and follow the prompts.
-// The relay button (GPIO2) moves to the next step, so nothing has to be typed.
+// Press the board's BOOT button (GPIO9) to confirm each step. The joystick's
+// own button is not used: pressing it would move the stick.
+// Don't hold BOOT while the board resets, or it starts in flashing mode.
 //
-// Steps: 1. center (stick released)  2. full range (circle the stick)
-//        3. push forward             4. push right       -> results
+// Steps: 1. center (let go)          2. range (circle the stick)
+//        3. hold forward             4. hold right       -> results
 //
 // Afterwards, flash HandheldGamepad again and copy the suggested values into it.
 
 // Same wiring as HandheldGamepad.
 const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
-const uint8_t BUTTON_PIN = 2;
+const uint8_t BOOT_BUTTON_PIN = 9;  // Built-in BOOT button on the ESP32-C6 board.
 
 // The values HandheldGamepad currently uses, for comparison.
 const int CURRENT_MOVE_THRESHOLD = 750;
 const int CURRENT_RELEASE_THRESHOLD = 400;
 
-const int CENTER_SAMPLES = 200;          // Over about 1 s.
-const int MAX_CENTER_NOISE = 150;        // Max - min while released; above = stick moved.
-const int MIN_DIRECTION_TRAVEL = 600;    // Push must move at least this far from center.
-const float MOVE_FRACTION = 0.45f;       // Of the shortest travel from center to an edge.
+const int CENTER_SAMPLES = 200;        // Over about 1 s.
+const int DIRECTION_SAMPLES = 40;      // Over about 0.2 s.
+const int MAX_CENTER_NOISE = 150;      // Max - min while released; above = stick moved.
+const int MIN_DIRECTION_TRAVEL = 600;  // A push must move at least this far from center.
+const float MOVE_FRACTION = 0.45f;     // Of the shortest travel from center to an edge.
 const float RELEASE_FRACTION = 0.25f;
-const unsigned long LIVE_PRINT_MS = 250;
+const unsigned long RANGE_PRINT_MS = 1000;
 const unsigned long BUTTON_DEBOUNCE_MS = 25;
 
-enum Step { WAIT_CENTER, RANGE, FORWARD, RIGHT, DONE };
-Step step = WAIT_CENTER;
+enum Step { CENTER, RANGE, FORWARD, RIGHT, DONE };
+Step step = CENTER;
 
 int centerX = 0, centerY = 0, noiseX = 0, noiseY = 0;
 int minX = 4095, maxX = 0, minY = 4095, maxY = 0;
@@ -36,12 +39,12 @@ int forwardDx = 0, forwardDy = 0, rightDx = 0, rightDy = 0;
 bool lastButtonReading = false;
 bool buttonPressed = false;
 unsigned long lastButtonChangeMs = 0;
-unsigned long lastLivePrintMs = 0;
+unsigned long lastRangePrintMs = 0;
 
-// True once per press (debounced).
-bool buttonClicked() {
+// True once per press of BOOT (debounced).
+bool bootClicked() {
   unsigned long now = millis();
-  bool reading = digitalRead(BUTTON_PIN) == LOW;
+  bool reading = digitalRead(BOOT_BUTTON_PIN) == LOW;
   if (reading != lastButtonReading) lastButtonChangeMs = now;
   lastButtonReading = reading;
   if (now - lastButtonChangeMs >= BUTTON_DEBOUNCE_MS && reading != buttonPressed) {
@@ -56,33 +59,26 @@ void readStick(int &x, int &y) {
   y = analogRead(JOYSTICK_Y_PIN);
 }
 
-void printLive(const char *label) {
-  if (millis() - lastLivePrintMs < LIVE_PRINT_MS) return;
-  lastLivePrintMs = millis();
-  int x, y;
-  readStick(x, y);
-  Serial.printf("  %s X=%4d Y=%4d\n", label, x, y);
-}
-
-void prompt(const char *text) {
+void startStep(Step next) {
+  step = next;
   Serial.println();
-  Serial.println(text);
-  Serial.println("Then press the button.");
-}
-
-void promptStep() {
   switch (step) {
-    case WAIT_CENTER:
-      prompt("STEP 1/4: Let go of the stick so it rests in the center.");
+    case CENTER:
+      Serial.println("STEP 1/4: Let go of the stick, then press BOOT.");
       break;
     case RANGE:
-      prompt("STEP 2/4: Slowly move the stick around its edge 3 times (full circles).");
+      minX = maxX = centerX;
+      minY = maxY = centerY;
+      lastRangePrintMs = millis();
+      Serial.println("STEP 2/4: Recording. Slowly move the stick around its edge 3 times,");
+      Serial.println("          then press BOOT.");
       break;
     case FORWARD:
-      prompt("STEP 3/4: Push the stick fully FORWARD (towards the front of the car) and hold it.");
+      Serial.println("STEP 3/4: Push the stick fully FORWARD (towards the front of the car),");
+      Serial.println("          hold it and press BOOT.");
       break;
     case RIGHT:
-      prompt("STEP 4/4: Push the stick fully RIGHT and hold it.");
+      Serial.println("STEP 4/4: Push the stick fully RIGHT, hold it and press BOOT.");
       break;
     case DONE:
       break;
@@ -114,18 +110,23 @@ bool measureCenter() {
   return true;
 }
 
+bool reachedFullRange() {
+  return centerX - minX >= MIN_DIRECTION_TRAVEL && maxX - centerX >= MIN_DIRECTION_TRAVEL &&
+         centerY - minY >= MIN_DIRECTION_TRAVEL && maxY - centerY >= MIN_DIRECTION_TRAVEL;
+}
+
 // Measures the held direction. Returns false if the stick barely moved.
 bool measureDirection(int &dx, int &dy) {
   long sumX = 0, sumY = 0;
-  for (int i = 0; i < 40; i++) {
+  for (int i = 0; i < DIRECTION_SAMPLES; i++) {
     int x, y;
     readStick(x, y);
     sumX += x;
     sumY += y;
     delay(5);
   }
-  dx = sumX / 40 - centerX;
-  dy = sumY / 40 - centerY;
+  dx = sumX / DIRECTION_SAMPLES - centerX;
+  dy = sumY / DIRECTION_SAMPLES - centerY;
   Serial.printf("Offset from center: X=%+d Y=%+d\n", dx, dy);
   if (max(abs(dx), abs(dy)) < MIN_DIRECTION_TRAVEL) {
     Serial.println("The stick barely moved - push it all the way and try again.");
@@ -141,9 +142,9 @@ const char *describe(int dx, int dy) {
 }
 
 void printResults() {
-  int travelLeftX = centerX - minX, travelRightX = maxX - centerX;
+  int travelLowX = centerX - minX, travelHighX = maxX - centerX;
   int travelLowY = centerY - minY, travelHighY = maxY - centerY;
-  int shortest = min(min(travelLeftX, travelRightX), min(travelLowY, travelHighY));
+  int shortest = min(min(travelLowX, travelHighX), min(travelLowY, travelHighY));
   int noise = max(noiseX, noiseY);
 
   int move = shortest * MOVE_FRACTION;
@@ -157,16 +158,18 @@ void printResults() {
   Serial.printf("Noise at rest: X=%d Y=%d\n", noiseX, noiseY);
   Serial.printf("Range:         X=%d..%d  Y=%d..%d\n", minX, maxX, minY, maxY);
   Serial.printf("Travel from center: X-%d X+%d  Y-%d Y+%d  (shortest: %d)\n",
-                travelLeftX, travelRightX, travelLowY, travelHighY, shortest);
+                travelLowX, travelHighX, travelLowY, travelHighY, shortest);
   if (maxX >= 4090 || minX <= 5 || maxY >= 4090 || minY <= 5) {
     Serial.println("Note: an axis reaches the ADC limit (0 or 4095); the stick's end is cut off.");
   }
 
   Serial.println();
-  Serial.printf("Forward is:    %s\n", describe(forwardDx, forwardDy));
-  Serial.printf("Right is:      %s\n", describe(rightDx, rightDy));
-  bool forwardOk = strcmp(describe(forwardDx, forwardDy), "Y decreasing") == 0;
-  bool rightOk = strcmp(describe(rightDx, rightDy), "X increasing") == 0;
+  const char *forward = describe(forwardDx, forwardDy);
+  const char *right = describe(rightDx, rightDy);
+  Serial.printf("Forward is:    %s\n", forward);
+  Serial.printf("Right is:      %s\n", right);
+  bool forwardOk = strcmp(forward, "Y decreasing") == 0;
+  bool rightOk = strcmp(right, "X increasing") == 0;
   if (forwardOk && rightOk) {
     Serial.println("Orientation matches HandheldGamepad (forward = Y decreasing, right = X increasing).");
   } else {
@@ -192,7 +195,7 @@ void printResults() {
   Serial.printf("  const int RELEASE_THRESHOLD = %d;\n", release);
   Serial.println("=========================================");
   Serial.println();
-  Serial.println("Press the button to calibrate again.");
+  Serial.println("Press BOOT to calibrate again.");
 }
 
 void setup() {
@@ -201,29 +204,21 @@ void setup() {
   unsigned long start = millis();
   while (!Serial && millis() - start < 3000) delay(10);
 
-  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
   analogReadResolution(12);
 
   Serial.println();
   Serial.println("=== Joystick calibration ===");
-  Serial.println("Live readings are shown while you follow each step.");
-  promptStep();
+  Serial.println("Press the board's BOOT button to confirm each step.");
+  startStep(CENTER);
 }
 
 void loop() {
-  bool clicked = buttonClicked();
+  bool clicked = bootClicked();
 
   switch (step) {
-    case WAIT_CENTER:
-      printLive("live");
-      if (clicked && measureCenter()) {
-        minX = maxX = centerX;
-        minY = maxY = centerY;
-        step = RANGE;
-        promptStep();
-      } else if (clicked) {
-        promptStep();
-      }
+    case CENTER:
+      if (clicked) startStep(measureCenter() ? RANGE : CENTER);
       break;
 
     case RANGE: {
@@ -231,42 +226,41 @@ void loop() {
       readStick(x, y);
       minX = min(minX, x); maxX = max(maxX, x);
       minY = min(minY, y); maxY = max(maxY, y);
-      if (millis() - lastLivePrintMs >= LIVE_PRINT_MS) {
-        lastLivePrintMs = millis();
-        Serial.printf("  range X=%4d..%4d Y=%4d..%4d\n", minX, maxX, minY, maxY);
-      }
       if (clicked) {
-        step = FORWARD;
-        promptStep();
+        Serial.printf("Range: X=%d..%d Y=%d..%d\n", minX, maxX, minY, maxY);
+        if (reachedFullRange()) {
+          startStep(FORWARD);
+        } else {
+          Serial.println("The stick didn't reach its edge in every direction. Try again.");
+          startStep(RANGE);
+        }
+      } else if (millis() - lastRangePrintMs >= RANGE_PRINT_MS) {
+        lastRangePrintMs = millis();
+        Serial.printf("  recording: X=%4d..%4d Y=%4d..%4d\n", minX, maxX, minY, maxY);
       }
       break;
     }
 
     case FORWARD:
-      printLive("live");
-      if (clicked) {
-        if (measureDirection(forwardDx, forwardDy)) step = RIGHT;
-        promptStep();
-      }
+      if (clicked) startStep(measureDirection(forwardDx, forwardDy) ? RIGHT : FORWARD);
       break;
 
     case RIGHT:
-      printLive("live");
       if (clicked) {
-        if (measureDirection(rightDx, rightDy)) {
+        if (!measureDirection(rightDx, rightDy)) {
+          startStep(RIGHT);
+        } else if (strcmp(describe(rightDx, rightDy), describe(forwardDx, forwardDy)) == 0) {
+          Serial.println("That is the same direction as forward - push the stick RIGHT.");
+          startStep(RIGHT);
+        } else {
           step = DONE;
           printResults();
-        } else {
-          promptStep();
         }
       }
       break;
 
     case DONE:
-      if (clicked) {
-        step = WAIT_CENTER;
-        promptStep();
-      }
+      if (clicked) startStep(CENTER);
       break;
   }
   delay(2);

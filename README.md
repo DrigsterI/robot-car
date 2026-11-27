@@ -2,7 +2,7 @@
 
 A two-wheeled robot car built on ESP32-C6 boards. You can drive it two ways:
 
-- **Handheld gamepad**: a second ESP32 with a joystick and a button. It talks to the car directly over ESP-NOW, with no router in between.
+- **Handheld gamepad**: a second ESP32 with a joystick, whose built-in push button toggles the relay. It talks to the car directly over ESP-NOW, with no router in between.
 - **Web page**: any phone or laptop that joins the car's own Wi-Fi network.
 
 The car also has firmware support for a relay, which you toggle with the gamepad button or the web page. The relay isn't wired up yet.
@@ -131,8 +131,9 @@ Battery − ─── Buck GND ─── E1 GND ─── TB6612FNG GND
 |---|---|---|
 | GPIO0 | Joystick **VRX** | Analog input |
 | GPIO1 | Joystick **VRY** | Analog input |
-| GPIO2 | Push button (other side → GND) | Uses the board's internal pull-up resistor |
-| 3V3 / GND | Joystick power | The joystick's own **SW** pin is not used |
+| GPIO2 | Joystick **SW** (press the stick down) | Relay button. Uses the board's internal pull-up resistor |
+| 3V3 / GND | Joystick power | |
+| GPIO9 | Board's **BOOT** button | Only used by `JoystickCalibration` |
 | USB-C | USB power (power bank or PC) | No battery yet |
 
 ---
@@ -186,11 +187,13 @@ Close the serial monitor before uploading, because both need the same port.
 `JoystickCalibration` is a separate sketch for the handheld (G1). It measures the stick and prints suggested settings for `HandheldGamepad`. Use it after replacing the joystick, or when the gamepad drives in the wrong direction or reacts too late or too early.
 
 1. Upload `JoystickCalibration` to G1 and open the serial monitor (115200 baud).
-2. Follow the prompts. Press the **gamepad button** after each step:
-   1. **Center:** let go of the stick. It takes 200 readings and rejects them if the stick moved.
-   2. **Range:** move the stick slowly around its edge a few times.
-   3. **Forward:** push it fully forward and hold it.
-   4. **Right:** push it fully right and hold it.
+2. Follow the prompts. Press the board's **BOOT** button to confirm each step. The joystick's own button isn't used, because pressing it moves the stick. Between steps, the monitor only shows the next instruction.
+   1. **Center:** let go of the stick, press BOOT. It takes 200 readings and asks again if the stick moved.
+   2. **Range:** recording starts right away, and the range measured so far is printed every second. Move the stick slowly around its edge a few times, then press BOOT.
+   3. **Forward:** hold the stick fully forward and press BOOT.
+   4. **Right:** hold the stick fully right and press BOOT.
+
+   Don't hold BOOT while the board resets, or it starts in flashing mode instead.
 3. Read the results:
    - center, noise at rest and the range of each axis
    - which way forward and right are, and whether that matches the code (forward = Y decreasing, right = X increasing). If not, it says what to change.
@@ -211,6 +214,7 @@ You don't need to copy the center: `HandheldGamepad` measures it at every boot.
 6. **The message format is defined twice.** `ControlPacket` is copied in both sketches. If you change it in one, change it in the other and increase `version` in both.
 7. **Joystick direction depends on how it's mounted.** Stick up (Y below center) means forward. If yours is mounted rotated, swap the comparisons in `getCommand()`.
 8. **Keep the stick centered at power-on.** The gamepad calibrates its center during the first ~100 ms.
+9. **The relay button is on the stick.** Pressing the stick down to toggle the relay can tilt it a little. The 750 deadzone and the 40 ms direction filter should keep this from moving the car, but a hard, sideways press could cause a short movement command.
 
 ### Fixed
 

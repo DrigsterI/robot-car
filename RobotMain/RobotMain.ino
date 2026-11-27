@@ -19,6 +19,10 @@ const uint8_t RIGHT_AIN2 = 19;
 const uint8_t LEFT_BIN1 = 20;
 const uint8_t LEFT_BIN2 = 21;
 const uint8_t RELAY_PIN = 22;
+// 1 = normal, -1 = motor wired the other way round. Set so that "forward"
+// spins both wheels forward instead of swapping the motor wires.
+const int8_t RIGHT_MOTOR_DIRECTION = -1;
+const int8_t LEFT_MOTOR_DIRECTION = 1;
 
 // Enforced by driveTask(), independent of loop(): the motors stop if no
 // drive command arrived for this long. Handheld repeats every 30 ms and the
@@ -69,7 +73,8 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
 // Only driveTask() writes the motor pins. Everything else calls requestDrive(),
 // which records the wanted command and when it was asked for. Because
 // driveTask() runs on its own, the safety timeout still works while loop() is
-// blocked, e.g. when the web server waits up to 5 s on a slow client.
+// blocked, e.g. for up to 5 s while the web server reads a request that
+// stalls halfway or sends a response to a client that stopped answering.
 portMUX_TYPE driveLock = portMUX_INITIALIZER_UNLOCKED;
 uint8_t requestedCommand = 0;  // 0=stop, 1=forward, 2=backward, 3=left, 4=right.
 unsigned long requestedAtMs = 0;
@@ -99,11 +104,10 @@ void writeMotors(uint8_t command) {
   int8_t left = 0;
   if (command == 1) { right = 1; left = 1; }         // forward
   else if (command == 2) { right = -1; left = -1; }  // backward
-  // Left/right are cross-mapped to match the motor wiring.
-  else if (command == 3) { right = -1; left = 1; }   // left
-  else if (command == 4) { right = 1; left = -1; }   // right
-  setMotor(RIGHT_AIN1, RIGHT_AIN2, right);
-  setMotor(LEFT_BIN1, LEFT_BIN2, left);
+  else if (command == 3) { right = 1; left = -1; }   // turn left on the spot
+  else if (command == 4) { right = -1; left = 1; }   // turn right on the spot
+  setMotor(RIGHT_AIN1, RIGHT_AIN2, right * RIGHT_MOTOR_DIRECTION);
+  setMotor(LEFT_BIN1, LEFT_BIN2, left * LEFT_MOTOR_DIRECTION);
 }
 
 void driveTask(void *) {

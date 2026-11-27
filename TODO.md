@@ -8,7 +8,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 ## 1. Safety & bugs
 
-- [x] 🔴 **The car can keep driving for up to 5 s with no commands.** All three safety stops are checked in `loop()`. `server.handleClient()` waits up to 5 s for a slow web client to send its request or receive its response (`HTTP_MAX_DATA_WAIT` / `HTTP_MAX_SEND_WAIT`), and the loop stops during that wait. If a phone loses Wi-Fi in the middle of a request, the motors keep running until the wait ends.
+- [x] 🔴 **The car can keep driving for up to 5 s with no commands.** All three safety stops are checked in `loop()`. `server.handleClient()` can block for up to 5 s (`HTTP_MAX_SEND_WAIT`) while it reads a request that stalls halfway or sends a response to a client that stopped answering, and the loop stops during that time. If a phone loses Wi-Fi in the middle of a request, the motors keep running until the wait ends.
   *Fix:* move the motor timeouts into their own FreeRTOS task (or an `esp_timer`) that stops the motors no matter what `loop()` is doing. Optionally also switch to an async web server or WebSocket (see 2.1).
 - [x] 🔴 **A late "forward" request can restart the car after STOP.** Each web command is a separate `fetch()`, which can use its own TCP connection, so requests can arrive out of order. A "forward" that arrives just after "stop" drives the car again for up to 500 ms.
   *Fix:* add a sequence number to each request (`/cmd?c=forward&seq=42`) and ignore anything older than the last one. A WebSocket also fixes this, because it keeps messages in order.
@@ -38,7 +38,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
   - start the motors gradually, which also reduces the current spike from instant reversal (section 1)
   - add a speed slider to the web page
 - [ ] 🟡 **Configurable stop mode.** Coasting (both inputs LOW) is used now. Braking (both HIGH) stops faster; make it an option.
-- [ ] 🟡 **Fix the left/right naming once tested.** Drive the car and see which way each command actually turns it. If needed, fix the mapping for commands 3 and 4 in `writeMotors()` and remove the "cross-mapped" note.
+- [ ] 🟡 **Check the motor directions on the car.** Forward/backward showed the right motor reversed, which `RIGHT_MOTOR_DIRECTION = -1` now corrects, and turns now use the standard mapping. Still to check: W drives forward, and A/D turn left/right.
 
 ### 2.3 Feedback / telemetry
 - [ ] 🟡 **Status LED on both boards.** Most ESP32-C6 boards have a built-in RGB LED (`RGB_BUILTIN`, usually GPIO8; check yours). Examples:

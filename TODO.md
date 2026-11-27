@@ -14,7 +14,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] Gamepad sends to both controllers and reports each link
 - [x] Test builds: `-DIGNORE_GAMEPAD_AFTER_MS=…` (simulated radio loss), `-DBATTERY_TEST_EMPTY_V=…`
 - [ ] Wire E2, driver 2, relay module (STBY selector) and UART link
-- [ ] Choose the relay COM series resistor (6.6 kΩ or 10 kΩ)
+- [x] Relay COM series resistor: 2 × 3.3 kΩ (≈ 3.0 V on STBY), STBY pull-downs 10 kΩ
 - [ ] Read E2's MAC; put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`
 - [ ] Verify the relay module's on level (`SELECT_RELAY_ON_LEVEL`) and that unpowered E2 = relay off
 - [ ] Run the failover tests in the README; check with a multimeter that only one STBY is ever high

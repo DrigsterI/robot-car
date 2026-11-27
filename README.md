@@ -222,7 +222,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | Driver 1 and driver 2 **VM** → buck 5 V | |
 | **AO1/AO2 → right motor, BO1/BO2 → left motor**, on *both* drivers, in parallel | Same polarity on both: driver 1 AO1 and driver 2 AO1 go to the same motor wire |
 | Relay module **VCC → 5 V**, **GND → GND**, **IN → E2 GPIO22** | Module with on-board transistor and diode (SRD-05VDC-SL-C relay) |
-| Relay **COM ← 5 V through a series resistor** | Supplies STBY independently of both ESPs. Value **TBD**: 6.6 kΩ (2 × 3.3 kΩ) gives about 3.0 V on STBY; 10 kΩ gives about 2.4 V |
+| Relay **COM ← 5 V through 6.6 kΩ** (2 × 3.3 kΩ in series) | Supplies STBY independently of both ESPs: with the 10 kΩ pull-down, the selected STBY sees 5 V × 10 / 16.6 ≈ **3.0 V** (TB6612 needs ≥ 2 V, max its 3.3 V supply) |
 | Relay **NC → driver 1 STBY**, relay **NO → driver 2 STBY** | Relay off = driver 1, relay on = driver 2 |
 | **Driver 1 STBY → 10 kΩ → GND**, **driver 2 STBY → 10 kΩ → GND** | Keeps the unselected driver off |
 
@@ -239,7 +239,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 2S 18650 (6.0–8.4 V) ──► Buck DM0019X6 (5 V out) ──┬──► E1 5V, E2 5V
         │                                           ├──► driver 1 VM, driver 2 VM
         │                                           ├──► relay module VCC
-        │                                           └──► series R ──► relay COM
+        │                                           └──► 3.3 kΩ ── 3.3 kΩ ──► relay COM
         └── 10 kΩ ──┬── E1 GPIO0 (battery voltage)
                     └── 3.3 kΩ ── GND
 Battery − ─── Buck GND ─── E1/E2 GND ─── driver GNDs ─── relay GND

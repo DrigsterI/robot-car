@@ -69,6 +69,27 @@ The web page also sends a stop when you release a button or key, or switch away 
 
 The page adds `?sid=<random page id>&seq=<counter>` to every request. Requests can arrive out of order, so the car ignores any drive request (`/forward` … `/stop`) older than the newest one it has handled, and does the same separately for relay requests. Requests without `sid`, such as from `curl`, are always accepted.
 
+### Status LEDs
+
+Both boards use their built-in RGB LED (GPIO8) at low brightness (`LED_LEVEL`).
+
+| Car (E1) | Meaning |
+|---|---|
+| 🟡 Yellow | Waiting: no gamepad and no web control |
+| 🟢 Green | Gamepad connected and in control |
+| 🔵 Blue | Web page in control |
+| 🟣 Magenta, 1 s | Safety stop: drive commands stopped arriving |
+| 🔴 Red | Error: radio or drive task failed to start (motors disabled if it's the drive task) |
+
+| Gamepad (G1) | Meaning |
+|---|---|
+| 🟢 Green | Radio ready, stick centered |
+| 🩵 Cyan | Sending a drive command |
+| ⚪ White flash | Relay button pressed |
+| 🔴 Red | Radio failed to start |
+
+The gamepad's LED can't show whether the car actually receives it: ESP-NOW broadcasts get no delivery confirmation. Check the car's LED (green) for that.
+
 ### Radio message format
 
 8 bytes. The two sketches must define `ControlPacket` exactly the same way.
@@ -94,6 +115,7 @@ The page adds `?sid=<random page id>&seq=<counter>` to every request. Requests c
 | GPIO20 | TB6612FNG **BIN1** | Left motor (BO1/BO2) |
 | GPIO21 | TB6612FNG **BIN2** | Left motor |
 | GPIO22 | Relay module **IN** | *Not connected yet.* Relay switches on when the pin is LOW |
+| GPIO8 | Built-in RGB LED | Status LED |
 | 3V3 | TB6612FNG **VCC**, **PWMA**, **PWMB**, **STBY** | PWMA/PWMB tied high means motors always run at full speed |
 | 5V | Buck converter 5 V output | Powers E1 |
 | GND | TB6612FNG GND, buck GND, battery − | **All grounds must be connected together** |
@@ -133,6 +155,7 @@ Battery − ─── Buck GND ─── E1 GND ─── TB6612FNG GND
 | GPIO1 | Joystick **VRY** | Analog input |
 | GPIO2 | Joystick **SW** (press the stick down) | Relay button. Uses the board's internal pull-up resistor |
 | 3V3 / GND | Joystick power | |
+| GPIO8 | Built-in RGB LED | Status LED |
 | GPIO9 | Board's **BOOT** button | Only used by `JoystickCalibration` |
 | USB-C | USB power (power bank or PC) | No battery yet |
 

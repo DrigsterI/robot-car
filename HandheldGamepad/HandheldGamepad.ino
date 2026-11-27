@@ -44,6 +44,9 @@ bool buttonPressed = false;
 unsigned long lastButtonChangeMs = 0;
 unsigned long lastSendMs = 0;
 unsigned long lastStatusMs = 0;
+unsigned long lastRelayPressMs = 0;
+const unsigned long RELAY_FLASH_MS = 150;
+
 uint8_t lastCommand = 255;
 uint8_t stableCommand = 0;
 uint8_t candidateCommand = 0;
@@ -51,6 +54,29 @@ uint8_t candidateSamples = 0;
 unsigned long lastSampleMs = 0;
 int joystickX = 2048;
 int joystickY = 2048;
+
+// ---- Status LED -------------------------------------------------------------
+// Built-in addressable RGB LED (GPIO8 on ESP32-C6 boards). Each write takes a
+// moment, so only write when the color changes.
+const uint8_t LED_LEVEL = 30;  // Brightness 0-255; the LED is very bright.
+uint32_t ledColor = 0xFFFFFFFF;  // Nothing written yet.
+
+void setLed(uint8_t red, uint8_t green, uint8_t blue) {
+  uint32_t color = ((uint32_t)red << 16) | ((uint32_t)green << 8) | blue;
+  if (color == ledColor) return;
+  ledColor = color;
+  rgbLedWrite(RGB_BUILTIN, red, green, blue);
+}
+
+// Red = radio failed, white flash = relay button, cyan = sending a drive
+// command, green = ready with the stick centered.
+void updateStatusLed(unsigned long now) {
+  if (!radioReady) setLed(LED_LEVEL, 0, 0);
+  else if (lastRelayPressMs != 0 && now - lastRelayPressMs < RELAY_FLASH_MS)
+    setLed(LED_LEVEL, LED_LEVEL, LED_LEVEL);
+  else if (stableCommand != 0) setLed(0, LED_LEVEL, LED_LEVEL);
+  else setLed(0, LED_LEVEL, 0);
+}
 
 void onRadioSent(const esp_now_send_info_t *info, esp_now_send_status_t status) {
   sendReady = true;
@@ -63,6 +89,7 @@ void readButton(unsigned long now) {
     buttonPressed = reading;
     if (buttonPressed) {
       relayPressCount++;  // One count per press, not while button is held.
+      lastRelayPressMs = now;
       Serial.println("Relay button pressed");
     }
   }
@@ -182,6 +209,7 @@ void loop() {
     lastSampleMs = now;
     updateJoystick();
   }
+  updateStatusLed(now);
   // If the send callback never arrives, do not stay silent forever.
   if (!sendReady && now - lastSendMs >= SEND_CALLBACK_TIMEOUT_MS) sendReady = true;
   if (!radioReady || !sendReady || now - lastSendMs < SEND_INTERVAL_MS) {

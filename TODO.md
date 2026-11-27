@@ -41,9 +41,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 - [x] 🟡 **Check the motor directions on the car.** The right motor is wired reversed and `RIGHT_MOTOR_DIRECTION = -1` corrects it. Verified on the car: W/S drive forward/backward and A/D turn left/right.
 
 ### 2.3 Feedback / telemetry
-- [ ] 🟡 **Status LED on both boards.** Most ESP32-C6 boards have a built-in RGB LED (`RGB_BUILTIN`, usually GPIO8; check yours). Examples:
-  - car: green = gamepad connected, blue = web control, red = radio failed
-  - gamepad: green = link OK, red = no link
+- [x] 🟡 **Status LED on both boards.** Built-in RGB LED on GPIO8; colors are listed in the README under "Status LEDs". The gamepad can't show "link OK" until the next item is done.
 - [ ] 🟡 **Confirm the link back to the gamepad.** ESP-NOW broadcasts never get a delivery confirmation, so the gamepad can't tell whether the car hears it. Either the car sends a small reply packet (relay state, battery), or the gamepad sends directly to the car's MAC address, so `esp_now_send_status_t` actually shows whether delivery worked.
 - [ ] 🟡 **Measure the battery voltage.** Wire a resistor divider from the 2S pack to an ADC pin. Show the voltage on the web page and stop the motors below about 6.4 V (3.2 V per cell). This also makes up for the missing BMS cutoff.
 

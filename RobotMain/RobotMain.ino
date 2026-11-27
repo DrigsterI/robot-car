@@ -43,6 +43,35 @@ uint8_t lastRemoteCommand = 255;
 bool relayIsOn = false;
 uint32_t lastSenderSession = 0;
 uint8_t lastRelayPressCount = 0;
+bool radioFailed = false;
+bool driveTaskFailed = false;
+unsigned long lastSafetyStopMs = 0;
+const unsigned long SAFETY_STOP_LED_MS = 1000;
+
+// ---- Status LED -------------------------------------------------------------
+// Built-in addressable RGB LED (GPIO8 on ESP32-C6 boards). Each write takes a
+// moment, so only write when the color changes.
+const uint8_t LED_LEVEL = 30;  // Brightness 0-255; the LED is very bright.
+uint32_t ledColor = 0xFFFFFFFF;  // Nothing written yet.
+
+void setLed(uint8_t red, uint8_t green, uint8_t blue) {
+  uint32_t color = ((uint32_t)red << 16) | ((uint32_t)green << 8) | blue;
+  if (color == ledColor) return;
+  ledColor = color;
+  rgbLedWrite(RGB_BUILTIN, red, green, blue);
+}
+
+// Red = error, magenta = safety stop (1 s), blue = web control,
+// green = gamepad connected, yellow = waiting for a controller.
+void updateStatusLed() {
+  unsigned long now = millis();
+  if (radioFailed || driveTaskFailed) setLed(LED_LEVEL, 0, 0);
+  else if (lastSafetyStopMs != 0 && now - lastSafetyStopMs < SAFETY_STOP_LED_MS)
+    setLed(LED_LEVEL, 0, LED_LEVEL);
+  else if (webActive) setLed(0, 0, LED_LEVEL);
+  else if (remoteActive) setLed(0, LED_LEVEL, 0);
+  else setLed(LED_LEVEL, LED_LEVEL * 2 / 3, 0);
+}
 
 struct ControlPacket {
   uint8_t magic;
@@ -354,6 +383,7 @@ void setup() {
   if (xTaskCreate(driveTask, "drive", 2048, nullptr, 2, nullptr) != pdPASS) {
     // Motors stay off: nothing else writes the motor pins.
     Serial.println("Drive task failed to start; motors disabled");
+    driveTaskFailed = true;
   }
 
   // The car hosts the web page and receives ESP-NOW on this same channel.
@@ -366,6 +396,7 @@ void setup() {
     Serial.println("Handheld receiver ready");
   } else {
     Serial.println("Handheld receiver failed to start");
+    radioFailed = true;
   }
 
   server.on("/", handleRoot);
@@ -442,8 +473,10 @@ void loop() {
   if (safetyStopCount != loggedSafetyStops) {
     loggedSafetyStops = safetyStopCount;
     Serial.println("Safety stop: no drive command in time");
+    lastSafetyStopMs = millis();
   }
 
+  updateStatusLed();
   server.handleClient();
   delay(1);
 }

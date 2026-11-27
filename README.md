@@ -12,6 +12,7 @@ The car also has firmware support for a relay, which you toggle with the gamepad
 ```
 robot-car/
   RobotMain/RobotMain.ino              # firmware for the car
+  RobotMain/web_page.h                 # the car's control web page (HTML/CSS/JS)
   HandheldGamepad/HandheldGamepad.ino  # firmware for the controller
   JoystickCalibration/                 # one-off tool: measures the stick, suggests thresholds
   libraries/RobotProtocol/             # shared by both sketches: channel, MACs, packet, commands

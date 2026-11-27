@@ -42,7 +42,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 ### 2.3 Feedback / telemetry
 - [x] 🟡 **Status LED on both boards.** Built-in RGB LED on GPIO8; colors are listed in the README under "Status LEDs". The gamepad can't show "link OK" until the next item is done.
-- [ ] 🟡 **Confirm the link back to the gamepad.** ESP-NOW broadcasts never get a delivery confirmation, so the gamepad can't tell whether the car hears it. Either the car sends a small reply packet (relay state, battery), or the gamepad sends directly to the car's MAC address, so `esp_now_send_status_t` actually shows whether delivery worked.
+- [x] 🟡 **Confirm the link back to the gamepad.** ESP-NOW broadcasts never get a delivery confirmation, so the gamepad can't tell whether the car hears it. Either the car sends a small reply packet (relay state, battery), or the gamepad sends directly to the car's MAC address, so `esp_now_send_status_t` actually shows whether delivery worked. **Done:** the gamepad sends directly to the car's MAC; blinking yellow LED when deliveries stop.
 - [ ] 🟡 **Measure the battery voltage.** Wire a resistor divider from the 2S pack to an ADC pin. Show the voltage on the web page and stop the motors below about 6.4 V (3.2 V per cell). This also makes up for the missing BMS cutoff.
 
 ## 3. Cleanups

@@ -11,7 +11,14 @@ const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BUTTON_PIN = 10;
 const uint8_t RADIO_CHANNEL = 6;  // Same as RobotMain.
-const uint8_t BROADCAST_ADDRESS[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+// The car's radio address: E1's soft-AP MAC (its base MAC + 1), printed by
+// the car at boot. Packets go directly to it, so the car's radio confirms
+// each one and the send callback tells us whether the car is receiving.
+const uint8_t CAR_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa9};
+// The link counts as lost if no packet was confirmed for this long
+// (one is sent every 30 ms).
+const unsigned long LINK_TIMEOUT_MS = 300;
+const unsigned long NO_LINK_BLINK_MS = 250;
 // Readings at the ends of each axis, measured with JoystickCalibration
 // (joystick powered from 3V3). The two sides of an axis don't have exactly
 // the same travel, so thresholds are a percentage of the travel on the side
@@ -49,6 +56,7 @@ struct ControlPacket {
 
 bool radioReady = false;
 volatile bool sendReady = true;
+volatile unsigned long lastDeliveredMs = 0;  // Last packet the car confirmed.
 int centerX = 2048;
 int centerY = 2048;
 uint8_t relayPressCount = 0;
@@ -84,15 +92,31 @@ void setLed(uint8_t red, uint8_t green, uint8_t blue) {
 
 // Red = radio failed, white flash = relay button, cyan = sending a drive
 // command, green = ready with the stick centered.
+bool carLinkOk(unsigned long now) {
+  unsigned long delivered = lastDeliveredMs;  // Written by the radio callback.
+  if (delivered == 0) return false;
+  return delivered >= now || now - delivered < LINK_TIMEOUT_MS;
+}
+
+// Red = radio failed, white flash = relay button, blinking yellow = the car
+// isn't receiving, cyan = car receiving a drive command, green = car
+// receiving, stick centered.
 void updateStatusLed(unsigned long now) {
   if (!radioReady) setLed(LED_LEVEL, 0, 0);
   else if (lastRelayPressMs != 0 && now - lastRelayPressMs < RELAY_FLASH_MS)
     setLed(LED_LEVEL, LED_LEVEL, LED_LEVEL);
+  else if (!carLinkOk(now)) {
+    bool on = (now / NO_LINK_BLINK_MS) % 2 == 0;
+    setLed(on ? LED_LEVEL : 0, on ? LED_LEVEL * 2 / 3 : 0, 0);
+  }
   else if (stableCommand != 0) setLed(0, LED_LEVEL, LED_LEVEL);
   else setLed(0, LED_LEVEL, 0);
 }
 
+// For a direct (non-broadcast) send, SUCCESS means the car's radio
+// acknowledged the packet.
 void onRadioSent(const esp_now_send_info_t *info, esp_now_send_status_t status) {
+  if (status == ESP_NOW_SEND_SUCCESS) lastDeliveredMs = millis();
   sendReady = true;
 }
 
@@ -212,7 +236,7 @@ bool tryCalibrateCenter() {
 
 unsigned long radioFailedAtMs = 0;
 
-// Starts ESP-NOW and adds the broadcast peer. Returns false on any failure.
+// Starts ESP-NOW and adds the car as a peer. Returns false on any failure.
 // Build with -DSIMULATE_RADIO_FAILURE to test the failure handling.
 bool startRadio() {
 #ifdef SIMULATE_RADIO_FAILURE
@@ -226,7 +250,7 @@ bool startRadio() {
   esp_now_register_send_cb(onRadioSent);
 
   esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, BROADCAST_ADDRESS, 6);
+  memcpy(peer.peer_addr, CAR_MAC, 6);
   peer.channel = RADIO_CHANNEL;
   peer.ifidx = WIFI_IF_STA;
   result = esp_now_add_peer(&peer);
@@ -300,7 +324,7 @@ void loop() {
 
   sendReady = false;
   lastSendMs = now;
-  esp_err_t result = esp_now_send(BROADCAST_ADDRESS,
+  esp_err_t result = esp_now_send(CAR_MAC,
                                   reinterpret_cast<const uint8_t *>(&packet),
                                   sizeof(packet));
   if (result != ESP_OK) {
@@ -308,8 +332,15 @@ void loop() {
     Serial.printf("Radio send error: %d\n", result);
   }
 
+  bool linkOk = carLinkOk(now);
+  static bool lastLinkOk = false;
+  if (linkOk != lastLinkOk) {
+    Serial.println(linkOk ? "Car link OK" : "Car link lost");
+    lastLinkOk = linkOk;
+  }
   if (command != lastCommand || now - lastStatusMs >= 2000) {
-    Serial.printf("%s  X=%d Y=%d\n", commandName(command), joystickX, joystickY);
+    Serial.printf("%s  X=%d Y=%d  link=%s\n", commandName(command), joystickX, joystickY,
+                  linkOk ? "ok" : "lost");
     lastCommand = command;
     lastStatusMs = now;
   }

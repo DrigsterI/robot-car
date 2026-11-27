@@ -30,7 +30,7 @@ robot-car/
 | Deadzone (hysteresis) | Measured as a percentage of the stick's travel on the side it is pushed to: it starts moving at **45 %** (`MOVE_PERCENT`) and keeps moving until the stick is back under **25 %** (`RELEASE_PERCENT`). This keeps every direction equally sensitive even if the two sides of an axis have different travel. The ends are set in `JOYSTICK_X/Y_MIN/MAX`. |
 | Debounce | A new direction must be read 4 times in a row (about 40 ms) before it counts. Switching directions always goes through STOP first. |
 | Relay button | Each press toggles the relay on the car. The button is debounced (25 ms), and holding it down counts as one press. |
-| Radio | Broadcasts a control message every **30 ms** over ESP-NOW on Wi-Fi channel **6**. |
+| Radio | Sends a control message every **30 ms** over ESP-NOW on Wi-Fi channel **6**, **directly to the car** (`CAR_MAC`, E1's soft-AP MAC `20:6e:f1:08:a2:a9`). The car's radio acknowledges each packet, so the gamepad knows whether the car is receiving: the link counts as lost after 300 ms without an acknowledgement. The serial output shows `link=ok` / `link=lost`. |
 
 Directions: 0 = stop, 1 = forward, 2 = backward, 3 = left, 4 = right. Only one direction at a time; there's no diagonal driving.
 
@@ -103,12 +103,14 @@ Both boards use their built-in RGB LED (GPIO8) at low brightness (`LED_LEVEL`).
 
 | Gamepad (G1) | Meaning |
 |---|---|
-| 🟢 Green | Radio ready, stick centered |
-| 🩵 Cyan | Sending a drive command |
+| 🟢 Green | Car receiving, stick centered |
+| 🩵 Cyan | Car receiving a drive command |
+| 🟡 Blinking yellow | **No link:** the car hasn't acknowledged a packet for 300 ms (car off, out of range or wrong `CAR_MAC`) |
+| 🟡 Steady yellow | At power-on: waiting for the stick to be released |
 | ⚪ White flash | Relay button pressed |
 | 🔴 Red | Radio failed to start after 3 attempts. The gamepad restarts itself after 5 s and tries again. |
 
-The gamepad's LED can't show whether the car actually receives it: ESP-NOW broadcasts get no delivery confirmation. Check the car's LED (green) for that.
+An acknowledgement only means the car's radio received the packet. It doesn't confirm the car accepted it (for example, if the car's `GAMEPAD_MAC` doesn't match). The car's LED (green) and its `rejected` counter show that.
 
 ### Radio message format
 
@@ -188,6 +190,7 @@ Battery − ─── Buck GND ─── E1 GND ─── TB6612FNG GND
 - Never let two drivers drive the same motor at once. Either give each driver its own motors, or wire each driver's **STBY** pin to a GPIO so only one driver is switched on.
 - E1 and E2 need a way to decide who drives, for example a regular "I'm alive" signal from E1 that E2 watches.
 - Only one board should host the `Robot-Car` network.
+- The gamepad sends only to E1 (`CAR_MAC`). For E2 to listen as well, add it as a second ESP-NOW peer and send to both, or go back to broadcasting with a reply packet from the car for the link status.
 - The battery and buck converter remain a single point of failure.
 
 ---
@@ -253,7 +256,7 @@ You don't need to copy the center: `HandheldGamepad` measures it at every boot.
 
 1. **The right motor is wired reversed.** `RIGHT_MOTOR_DIRECTION = -1` in `RobotMain` makes up for it. If you rewire a motor, flip its `*_MOTOR_DIRECTION` constant instead of changing the drive code.
 2. **The relay may click at power-on.** GPIO22 floats until `setup()` drives it HIGH, and the relay switches on when the pin is LOW. Add a pull-up resistor on IN if the click matters.
-3. **Weak authentication.** The car only accepts gamepad packets from G1's MAC address, but a MAC address can be faked, so this keeps out other gamepads, not a determined attacker. Anyone who knows the Wi-Fi password can use the web page. **To use a different gamepad**, put its MAC into `GAMEPAD_MAC`. The car logs the MAC of any rejected sender, or you can read it with `udevadm info -q property -n /dev/ttyACM0 | grep ID_SERIAL_SHORT`.
+3. **Weak authentication.** The car only accepts gamepad packets from G1's MAC address, but a MAC address can be faked, so this keeps out other gamepads, not a determined attacker. Anyone who knows the Wi-Fi password can use the web page. **To use a different gamepad**, put its MAC into `GAMEPAD_MAC`. **To use a different car board**, put its soft-AP MAC (printed at boot as "Car radio MAC") into the gamepad's `CAR_MAC`. The car logs the MAC of any rejected sender, or you can read it with `udevadm info -q property -n /dev/ttyACM0 | grep ID_SERIAL_SHORT`.
 4. **Full speed only.** PWMA/PWMB are tied to 3V3. Connect them to GPIOs and use `analogWrite`/LEDC to get speed control.
 5. **The channel is fixed.** Both sketches use `RADIO_CHANNEL = 6`. Change it in both places, or the car won't hear the gamepad.
 6. **The message format is defined twice.** `ControlPacket` is copied in both sketches. If you change it in one, change it in the other and increase `version` in both.

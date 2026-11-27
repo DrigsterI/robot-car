@@ -528,6 +528,8 @@ void setup() {
   });
   server.begin();
 
+  // The gamepad sends to this address (its CAR_MAC must match).
+  Serial.printf("Car radio MAC (soft AP): %s\n", WiFi.softAPmacAddress().c_str());
   Serial.print("Open: http://");
   Serial.println(WiFi.softAPIP());
 }

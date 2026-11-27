@@ -62,9 +62,16 @@ const float BATTERY_DIVIDER = (10000.0f + 3300.0f) / 3300.0f;  // 8.4 V -> 2.08 
 const float BATTERY_CALIBRATION = 1.000f;
 const float BATTERY_ABSENT_V = 3.0f;   // Below: no battery (e.g. USB only).
 const float BATTERY_PRESENT_V = 6.6f;  // Seen this long enough: battery present, cutoff armed.
-const float BATTERY_LOW_V = 6.8f;      // 3.4 V per cell: warning.
-const float BATTERY_OK_V = 6.9f;       // Back above this: warning cleared (hysteresis).
-const float BATTERY_EMPTY_V = 6.4f;    // 3.2 V per cell: motors off until restart.
+// 3.2 V per cell: motors off until restart. A test build can raise it with
+// -DBATTERY_TEST_EMPTY_V=8.6 (above any 2S voltage) to test the cutoff
+// without draining the battery. Never use that build for driving.
+#ifdef BATTERY_TEST_EMPTY_V
+const float BATTERY_EMPTY_V = BATTERY_TEST_EMPTY_V;
+#else
+const float BATTERY_EMPTY_V = 6.4f;
+#endif
+const float BATTERY_LOW_V = BATTERY_EMPTY_V + 0.4f;  // 6.8 V (3.4 V per cell): warning.
+const float BATTERY_OK_V = BATTERY_EMPTY_V + 0.5f;   // Back above 6.9 V: warning cleared.
 const unsigned long BATTERY_SAMPLE_MS = 100;
 const unsigned long BATTERY_ARM_MS = 2000;
 const unsigned long BATTERY_EMPTY_MS = 3000;  // Ignore short dips when the motors start.
@@ -383,6 +390,9 @@ void setup() {
   if (remoteQueue != nullptr && esp_now_init() == ESP_OK) {
     esp_now_register_recv_cb(onRemotePacket);
     Serial.println("Handheld receiver ready");
+#ifdef BATTERY_TEST_EMPTY_V
+  Serial.printf("TEST BUILD: battery cutoff at %.2f V - not for driving\n", BATTERY_EMPTY_V);
+#endif
   } else {
     Serial.println("Handheld receiver failed to start");
     radioFailed = true;

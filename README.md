@@ -75,6 +75,8 @@ A voltage divider feeds the 2S pack's voltage to GPIO0 (10 kΩ from battery + to
 | `low` | Below 6.8 V (3.4 V per cell); clears above 6.9 V | Warning: the LED flickers off once a second, and the web page shows the battery in amber |
 | `empty` | Below 6.4 V (3.2 V per cell) **for 3 s straight** | **Motors disabled until restart.** The LED blinks red. The 3 s keep a short dip, when the motors start, from triggering it. |
 
+**Testing the cutoff without draining the battery:** build with `--build-property "compiler.cpp.extra_flags=-DBATTERY_TEST_EMPTY_V=8.6f"`. That moves `empty` to 8.6 V, above any 2S voltage, so a charged pack goes `ok` → `low` → `empty` within a few seconds. The serial output starts with `TEST BUILD: battery cutoff at 8.60 V`. **Upload the normal build afterwards**, or the car never drives on battery.
+
 Charge the cells and restart the car to clear `empty`. If the shown voltage differs from a multimeter, set `BATTERY_CALIBRATION` in `RobotMain` to *multimeter ÷ shown*.
 
 #### Safety stops

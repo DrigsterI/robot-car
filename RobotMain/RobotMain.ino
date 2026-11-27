@@ -299,12 +299,25 @@ void handleRoot() {
     #relay-on { background: #16a34a; }
     #relay-off { background: #475569; }
     .help { margin: 20px 0 0; font-size: 14px; color: #cbd5e1; }
+    .status { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 0 0 18px; }
+    .pill { padding: 5px 10px; border-radius: 999px; background: #334155; color: #cbd5e1; font-size: 13px; }
+    .pill.ok { background: #14532d; color: #bbf7d0; }
+    .pill.bad { background: #7f1d1d; color: #fecaca; }
+    .pill.on { background: #166534; color: #dcfce7; }
+    body.offline .pad, body.offline .relay { opacity: 0.4; }
   </style>
 </head>
 <body>
   <main>
     <h1>Robot car</h1>
     <p class="sub">Hold button to move</p>
+    <div class="status" aria-live="polite">
+      <span id="st-conn" class="pill">Connecting&hellip;</span>
+      <span id="st-control" class="pill">Control: &ndash;</span>
+      <span id="st-motors" class="pill">Motors: &ndash;</span>
+      <span id="st-gamepad" class="pill">Gamepad: &ndash;</span>
+      <span id="st-relay" class="pill">Relay: &ndash;</span>
+    </div>
     <div class="pad">
       <div class="empty"></div>
       <button class="move" data-command="forward" aria-label="Forward">&uarr;<span class="key">W</span></button>
@@ -386,6 +399,39 @@ void handleRoot() {
       }
     });
     window.addEventListener('blur', stop);
+
+    // Status bar: poll /status; show "Disconnected" if no answer for 1.5 s.
+    const el = id => document.getElementById(id);
+    let lastStatusOkMs = 0;
+
+    async function pollStatus() {
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), 1000);
+      try {
+        const response = await fetch('/status', { cache: 'no-store', signal: abort.signal });
+        const s = await response.json();
+        lastStatusOkMs = Date.now();
+        el('st-control').textContent = 'Control: ' + s.control;
+        el('st-motors').textContent = 'Motors: ' + s.motors;
+        el('st-gamepad').textContent = 'Gamepad: ' + (s.gamepad ? 'connected' : 'none');
+        el('st-relay').textContent = 'Relay: ' + (s.relay ? 'ON' : 'OFF');
+        el('st-relay').classList.toggle('on', s.relay);
+      } catch (error) {
+        // Timed out or failed; the connection check below handles it.
+      }
+      clearTimeout(timer);
+      setTimeout(pollStatus, 500);
+    }
+
+    function updateConnection() {
+      const online = Date.now() - lastStatusOkMs < 1500;
+      el('st-conn').textContent = online ? 'Connected' : 'Disconnected';
+      el('st-conn').className = 'pill ' + (online ? 'ok' : 'bad');
+      document.body.classList.toggle('offline', !online);
+    }
+
+    pollStatus();
+    setInterval(updateConnection, 500);
   </script>
 </body>
 </html>
@@ -409,6 +455,19 @@ void printStatus() {
                 controlSource(), commandName(appliedCommand), relayIsOn ? "on" : "off",
                 remoteActive ? "connected" : "none", (unsigned long)safetyStopCount,
                 (unsigned long)rejectedPacketCount, millis() / 1000);
+}
+
+// JSON for the web page's status bar. Same fields as the serial status line.
+void handleStatus() {
+  char json[220];
+  snprintf(json, sizeof(json),
+           "{\"control\":\"%s\",\"motors\":\"%s\",\"relay\":%s,\"gamepad\":%s,"
+           "\"safetyStops\":%lu,\"rejected\":%lu,\"uptime\":%lu}",
+           controlSource(), commandName(appliedCommand), relayIsOn ? "true" : "false",
+           remoteActive ? "true" : "false", (unsigned long)safetyStopCount,
+           (unsigned long)rejectedPacketCount, millis() / 1000);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", json);
 }
 
 void setup() {
@@ -447,6 +506,7 @@ void setup() {
   }
 
   server.on("/", handleRoot);
+  server.on("/status", handleStatus);
   server.on("/forward", []() { webMove(1); });
   server.on("/backward", []() { webMove(2); });
   server.on("/left", []() { webMove(3); });

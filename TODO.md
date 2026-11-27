@@ -25,8 +25,8 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 ## 2. Improvements to current functionality
 
 ### 2.1 Web control
-- [ ] 🟡 **Show status on the page.** Add a `/status` JSON endpoint (relay state, gamepad connected, who's in control, last command) and poll it, or push it over a WebSocket. Right now the page can't show whether the relay is on or whether the car is even reachable.
-- [ ] 🟡 **Show connection loss on the page.** If `fetch` fails or the status goes stale, grey out the controls and show "Disconnected".
+- [x] 🟡 **Show status on the page.** Add a `/status` JSON endpoint (relay state, gamepad connected, who's in control, last command) and poll it, or push it over a WebSocket. Right now the page can't show whether the relay is on or whether the car is even reachable.
+- [x] 🟡 **Show connection loss on the page.** If `fetch` fails or the status goes stale, grey out the controls and show "Disconnected".
 - [ ] 🟡 **Switch to a WebSocket** instead of a new HTTP request every 150 ms. It's lower latency, keeps messages in order and doesn't block the loop. This needs a library such as `ESPAsyncWebServer` / `AsyncTCP`, or `WebSockets` by Links2004.
 - [ ] 🟡 **Make the relay a single toggle button** that shows its current state, instead of separate ON/OFF buttons.
 - [ ] ⚪ **Keys interfere when several are held.** Releasing one key while holding another sends STOP. Track which keys are held and fall back to the one still held.

@@ -83,6 +83,9 @@ The web page also sends a stop when you release a button or key, or switch away 
 | `/forward`, `/backward`, `/left`, `/right` | Drive (must be resent within 500 ms or the car stops) |
 | `/stop` | Stop and hand control back to the gamepad |
 | `/relay-on`, `/relay-off` | Turn the relay on or off |
+| `/status` | JSON with the same fields as the serial status line: `control`, `motors`, `relay`, `gamepad`, `safetyStops`, `rejected`, `uptime` |
+
+The page polls `/status` every 500 ms and shows it in a status bar above the controls. If the car doesn't answer for 1.5 s, the bar shows **Disconnected** and the controls are greyed out. They still send commands, so STOP keeps trying.
 
 The page adds `?sid=<random page id>&seq=<counter>` to every request. Requests can arrive out of order, so the car ignores any drive request (`/forward` … `/stop`) older than the newest one it has handled, and does the same separately for relay requests. Requests without `sid`, such as from `curl`, are always accepted.
 

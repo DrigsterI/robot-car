@@ -44,6 +44,23 @@ Directions: 0 = stop, 1 = forward, 2 = backward, 3 = left, 4 = right. Only one d
 | Who's in control | **The web page wins.** While web commands are arriving, the gamepad's movement commands are ignored. The gamepad's relay button still works. |
 | Motor control | TB6612FNG motor driver. Full speed only, no speed control. To stop, it switches the motors off and lets the wheels coast. Every change of direction first coasts for 100 ms (`DIRECTION_CHANGE_PAUSE_MS`), so the motors never reverse instantly. |
 
+#### Serial output
+
+At boot the car waits up to 1.5 s for a serial monitor to connect, so the startup messages can be seen. Without USB, startup is just 1.5 s slower. After that it prints events (gamepad connected/lost, commands, relay, safety stops, rejected senders) and a status line every 2 s:
+
+```
+STATUS control=gamepad motors=stop relay=off gamepad=connected safetyStops=0 rejected=0 uptime=6s
+```
+
+| Field | Meaning |
+|---|---|
+| `control` | Who's in control: `web`, `gamepad` or `none` |
+| `motors` | What the motors are actually doing (from the drive task): `stop`, `forward`, `backward`, `left`, `right` |
+| `relay` | `on` / `off` |
+| `gamepad` | `connected` if packets from G1 arrived in the last 450 ms |
+| `safetyStops` | How often the drive task stopped the motors because commands stopped arriving |
+| `rejected` | ESP-NOW packets dropped because they weren't from G1 |
+
 #### Safety stops
 
 The car stops by itself when any of these happens:

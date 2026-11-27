@@ -12,6 +12,8 @@ const uint8_t RADIO_CHANNEL = 6;  // Must match the handheld ESP.
 // put its MAC here: the car logs the MAC of every rejected sender.
 const uint8_t GAMEPAD_MAC[6] = {0x20, 0x6e, 0xf1, 0x09, 0xb1, 0xb4};
 const unsigned long REJECTED_LOG_INTERVAL_MS = 5000;
+const unsigned long STATUS_INTERVAL_MS = 2000;
+const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
 const unsigned long REMOTE_TIMEOUT_MS = 450;
 const unsigned long WEB_TIMEOUT_MS = 500;
 
@@ -121,6 +123,15 @@ portMUX_TYPE driveLock = portMUX_INITIALIZER_UNLOCKED;
 uint8_t requestedCommand = 0;  // 0=stop, 1=forward, 2=backward, 3=left, 4=right.
 unsigned long requestedAtMs = 0;
 volatile uint32_t safetyStopCount = 0;  // Incremented by driveTask, logged by loop.
+volatile uint8_t appliedCommand = 0;     // What the motors are doing now (driveTask).
+
+const char *commandName(uint8_t command) {
+  if (command == 1) return "forward";
+  if (command == 2) return "backward";
+  if (command == 3) return "left";
+  if (command == 4) return "right";
+  return "stop";
+}
 
 void requestDrive(uint8_t command) {
   unsigned long now = millis();
@@ -172,10 +183,12 @@ void driveTask(void *) {
         // applied on a later tick, once the pause has passed.
         writeMotors(0);
         current = 0;
+        appliedCommand = 0;
         stoppedAtMs = now;
       } else if (now - stoppedAtMs >= DIRECTION_CHANGE_PAUSE_MS) {
         writeMotors(command);
         current = command;
+        appliedCommand = command;
       }
     }
     vTaskDelay(pdMS_TO_TICKS(DRIVE_TASK_PERIOD_MS));
@@ -381,8 +394,29 @@ void handleRoot() {
   server.send_P(200, "text/html; charset=utf-8", page);
 }
 
+const char *controlSource() {
+  if (webActive) return "web";
+  if (remoteActive) return "gamepad";
+  return "none";
+}
+
+// One line every STATUS_INTERVAL_MS, so the state can be checked at any time.
+void printStatus() {
+  static unsigned long lastStatusMs = 0;
+  if (millis() - lastStatusMs < STATUS_INTERVAL_MS) return;
+  lastStatusMs = millis();
+  Serial.printf("STATUS control=%s motors=%s relay=%s gamepad=%s safetyStops=%lu rejected=%lu uptime=%lus\n",
+                controlSource(), commandName(appliedCommand), relayIsOn ? "on" : "off",
+                remoteActive ? "connected" : "none", (unsigned long)safetyStopCount,
+                (unsigned long)rejectedPacketCount, millis() / 1000);
+}
+
 void setup() {
   Serial.begin(115200);
+  // Give a serial monitor a moment to connect so the boot messages are seen.
+  // Without USB this just delays startup by STARTUP_SERIAL_WAIT_MS.
+  unsigned long serialWaitStart = millis();
+  while (!Serial && millis() - serialWaitStart < STARTUP_SERIAL_WAIT_MS) delay(10);
 
   pinMode(RIGHT_AIN1, OUTPUT);
   pinMode(RIGHT_AIN2, OUTPUT);
@@ -503,6 +537,7 @@ void loop() {
   }
 
   updateStatusLed();
+  printStatus();
   server.handleClient();
   delay(1);
 }

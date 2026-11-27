@@ -51,7 +51,9 @@ The car stops by itself when any of these happens:
 |---|---|
 | No message from the gamepad | 450 ms |
 | No command from the web page (the page resends every 150 ms while you hold a button) | 500 ms |
-| No movement command of any kind | 700 ms |
+| No movement command of any kind (checked by a separate task, see below) | 500 ms |
+
+The last timeout is checked by `driveTask()`, a separate FreeRTOS task that is the only code allowed to write the motor pins. Because it doesn't depend on `loop()`, it still stops the car while `loop()` is blocked, for example when the web server waits up to 5 s on a phone with a bad connection.
 
 The web page also sends a stop when you release a button or key, or switch away from the browser tab.
 
@@ -178,7 +180,7 @@ Close the serial monitor before uploading, because both need the same port.
 
 ## Caveats
 
-1. **Left and right are swapped in the code.** Command 3 (left) calls `turnRight()` and command 4 (right) calls `turnLeft()`, from both the gamepad and the web page. This makes up for the motor wiring. If you rewire the motors, check the turning directions again.
+1. **Left and right are cross-mapped in the code.** In `writeMotors()`, command 3 (left) runs the right motor backward and the left motor forward, and command 4 (right) does the opposite. This makes up for the motor wiring. If you rewire the motors, check the turning directions again.
 2. **The relay may click at power-on.** GPIO22 floats until `setup()` drives it HIGH, and the relay switches on when the pin is LOW. Add a pull-up resistor on IN if the click matters.
 3. **No authentication.** Anyone nearby who sends ESP-NOW broadcasts on channel 6 in the same format can drive the car. Anyone who knows the Wi-Fi password can use the web page.
 4. **Full speed only.** PWMA/PWMB are tied to 3V3. Connect them to GPIOs and use `analogWrite`/LEDC to get speed control.
@@ -188,6 +190,8 @@ Close the serial monitor before uploading, because both need the same port.
 8. **Keep the stick centered at power-on.** The gamepad calibrates its center during the first ~100 ms.
 
 ### Fixed
+
+- The safety stops ran in `loop()`, so the car could keep driving for up to 5 s while the web server waited on a slow client. A separate task now owns the motor pins and stops them 500 ms after the last drive command.
 
 - The web page's 4.7 KB HTML was copied onto the stack on every page load, which could crash the car. It is now `static`, so it stays in flash.
 - The relay could toggle by itself when the car rebooted while the gamepad stayed on. The car now takes the gamepad's current press count when it first hears it.

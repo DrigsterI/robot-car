@@ -8,7 +8,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 ## 1. Safety & bugs
 
-- [ ] 🔴 **The car can keep driving for up to 5 s with no commands.** All three safety stops are checked in `loop()`. `server.handleClient()` waits up to 5 s for a slow web client to send its request or receive its response (`HTTP_MAX_DATA_WAIT` / `HTTP_MAX_SEND_WAIT`), and the loop stops during that wait. If a phone loses Wi-Fi in the middle of a request, the motors keep running until the wait ends.
+- [x] 🔴 **The car can keep driving for up to 5 s with no commands.** All three safety stops are checked in `loop()`. `server.handleClient()` waits up to 5 s for a slow web client to send its request or receive its response (`HTTP_MAX_DATA_WAIT` / `HTTP_MAX_SEND_WAIT`), and the loop stops during that wait. If a phone loses Wi-Fi in the middle of a request, the motors keep running until the wait ends.
   *Fix:* move the motor timeouts into their own FreeRTOS task (or an `esp_timer`) that stops the motors no matter what `loop()` is doing. Optionally also switch to an async web server or WebSocket (see 2.1).
 - [ ] 🔴 **A late "forward" request can restart the car after STOP.** Each web command is a separate `fetch()`, which can use its own TCP connection, so requests can arrive out of order. A "forward" that arrives just after "stop" drives the car again for up to 500 ms.
   *Fix:* add a sequence number to each request (`/cmd?c=forward&seq=42`) and ignore anything older than the last one. A WebSocket also fixes this, because it keeps messages in order.
@@ -38,7 +38,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
   - start the motors gradually, which also reduces the current spike from instant reversal (section 1)
   - add a speed slider to the web page
 - [ ] 🟡 **Configurable stop mode.** Coasting (both inputs LOW) is used now. Braking (both HIGH) stops faster; make it an option.
-- [ ] 🟡 **Fix the left/right naming once tested.** Drive the car and see which way each command actually turns it. Then swap the bodies of `turnLeft()` and `turnRight()` so their names match, and remove the cross-mapping in `applyRemoteCommand()`.
+- [ ] 🟡 **Fix the left/right naming once tested.** Drive the car and see which way each command actually turns it. If needed, fix the mapping for commands 3 and 4 in `writeMotors()` and remove the "cross-mapped" note.
 
 ### 2.3 Feedback / telemetry
 - [ ] 🟡 **Status LED on both boards.** Most ESP32-C6 boards have a built-in RGB LED (`RGB_BUILTIN`, usually GPIO8; check yours). Examples:
@@ -51,8 +51,8 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 - [ ] ⚪ **Replace the magic numbers** `0..4` for commands with an `enum class Command : uint8_t { Stop, Forward, Backward, Left, Right }` shared by both sketches. `commandName()` and the web routes can then use it.
 - [ ] ⚪ **One shared protocol header.** `ControlPacket`, the magic byte, the version, `RADIO_CHANNEL` and the command enum are copied in both sketches. Move them to a local library (for example `libraries/RobotProtocol/RobotProtocol.h`) and build with `arduino-cli compile --libraries libraries`. Add `static_assert(sizeof(ControlPacket) == 8)` so a change in size fails at compile time.
-- [ ] ⚪ **Remove the redundant timeout.** `MOTOR_TIMEOUT_MS` (700 ms) can never fire, because the 450 ms gamepad and 500 ms web timeouts always stop the car first. Remove it, or keep it as the single timeout in the separate safety task (first item in section 1).
-- [ ] ⚪ **Bundle the motor state.** Group `motorIsMoving`, `lastMoveCommandMs` and the four pin constants into a small `Motor`/`Drive` struct so the driving code has one place to live. This also makes adding a second driver later easier.
+- [x] ⚪ **Remove the redundant timeout.** `MOTOR_TIMEOUT_MS` is now the 500 ms timeout enforced by `driveTask()`.
+- [ ] ⚪ **Bundle the motor state.** Group the drive request state (`requestedCommand`, `requestedAtMs`, the lock) and the four pin constants into a small `Motor`/`Drive` struct so the driving code has one place to live. This also makes adding a second driver later easier.
 - [ ] ⚪ **Move the web page out of the `.ino`.** Put the HTML in a `web_page.h` (still `static const char[]`) so `RobotMain.ino` holds only logic.
 - [ ] ⚪ **Name the timing constants consistently.** Use a `_MS` suffix everywhere and group all timing constants at the top of each file.
 - [ ] ⚪ **Move the Wi-Fi name and password into a `config.h`**, with a committed `config.example.h`, if the repository will ever be public.

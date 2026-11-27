@@ -20,11 +20,13 @@ const uint8_t LEFT_BIN1 = 20;
 const uint8_t LEFT_BIN2 = 21;
 const uint8_t RELAY_PIN = 22;
 
-const unsigned long MOTOR_TIMEOUT_MS = 700;
+// Enforced by driveTask(), independent of loop(): the motors stop if no
+// drive command arrived for this long. Handheld repeats every 30 ms and the
+// web page every 150 ms, so this only fires when commands really stop.
+const unsigned long MOTOR_TIMEOUT_MS = 500;
+const unsigned long DRIVE_TASK_PERIOD_MS = 10;
 
 WebServer server(80);
-bool motorIsMoving = false;
-unsigned long lastMoveCommandMs = 0;
 bool remoteActive = false;
 unsigned long lastRemotePacketMs = 0;
 bool webActive = false;
@@ -59,58 +61,65 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
   xQueueOverwrite(remoteQueue, &packet);
 }
 
-void applyRemoteCommand(uint8_t command) {
-  if (command == 0) stopRobot();
-  else if (command == 1) moveForward();
-  else if (command == 2) moveBackward();
-  // Same physical directions as the web page's left/right buttons.
-  else if (command == 3) turnRight();
-  else if (command == 4) turnLeft();
-}
+// ---- Drive control --------------------------------------------------------
+// Only driveTask() writes the motor pins. Everything else calls requestDrive(),
+// which records the wanted command and when it was asked for. Because
+// driveTask() runs on its own, the safety timeout still works while loop() is
+// blocked, e.g. when the web server waits up to 5 s on a slow client.
+portMUX_TYPE driveLock = portMUX_INITIALIZER_UNLOCKED;
+uint8_t requestedCommand = 0;  // 0=stop, 1=forward, 2=backward, 3=left, 4=right.
+unsigned long requestedAtMs = 0;
+volatile uint32_t safetyStopCount = 0;  // Incremented by driveTask, logged by loop.
 
-
-// TB6612FNG direction inputs: HIGH/LOW and LOW/HIGH spin opposite ways.
-// Both LOW in stopRobot() let the wheels coast to a stop.
-void setMotor(uint8_t pin1, uint8_t pin2, bool forward) {
-  digitalWrite(pin1, forward ? HIGH : LOW);
-  digitalWrite(pin2, forward ? LOW : HIGH);
-}
-
-void markMoving() {
-  motorIsMoving = true;
-  lastMoveCommandMs = millis();
-}
-
-void moveForward() {
-  setMotor(RIGHT_AIN1, RIGHT_AIN2, true);
-  setMotor(LEFT_BIN1, LEFT_BIN2, true);
-  markMoving();
-}
-
-void moveBackward() {
-  setMotor(RIGHT_AIN1, RIGHT_AIN2, false);
-  setMotor(LEFT_BIN1, LEFT_BIN2, false);
-  markMoving();
-}
-
-void turnLeft() {
-  setMotor(RIGHT_AIN1, RIGHT_AIN2, true);
-  setMotor(LEFT_BIN1, LEFT_BIN2, false);
-  markMoving();
-}
-
-void turnRight() {
-  setMotor(RIGHT_AIN1, RIGHT_AIN2, false);
-  setMotor(LEFT_BIN1, LEFT_BIN2, true);
-  markMoving();
+void requestDrive(uint8_t command) {
+  unsigned long now = millis();
+  portENTER_CRITICAL(&driveLock);
+  requestedCommand = command;
+  requestedAtMs = now;
+  portEXIT_CRITICAL(&driveLock);
 }
 
 void stopRobot() {
-  digitalWrite(RIGHT_AIN1, LOW);
-  digitalWrite(RIGHT_AIN2, LOW);
-  digitalWrite(LEFT_BIN1, LOW);
-  digitalWrite(LEFT_BIN2, LOW);
-  motorIsMoving = false;
+  requestDrive(0);
+}
+
+// TB6612FNG direction inputs: HIGH/LOW and LOW/HIGH spin opposite ways.
+// Both LOW lets the wheel coast to a stop.
+void setMotor(uint8_t pin1, uint8_t pin2, int8_t direction) {
+  digitalWrite(pin1, direction > 0 ? HIGH : LOW);
+  digitalWrite(pin2, direction < 0 ? HIGH : LOW);
+}
+
+void writeMotors(uint8_t command) {
+  int8_t right = 0;
+  int8_t left = 0;
+  if (command == 1) { right = 1; left = 1; }         // forward
+  else if (command == 2) { right = -1; left = -1; }  // backward
+  // Left/right are cross-mapped to match the motor wiring.
+  else if (command == 3) { right = -1; left = 1; }   // left
+  else if (command == 4) { right = 1; left = -1; }   // right
+  setMotor(RIGHT_AIN1, RIGHT_AIN2, right);
+  setMotor(LEFT_BIN1, LEFT_BIN2, left);
+}
+
+void driveTask(void *) {
+  uint8_t current = 0;
+  for (;;) {
+    portENTER_CRITICAL(&driveLock);
+    uint8_t command = requestedCommand;
+    unsigned long requestedAt = requestedAtMs;
+    portEXIT_CRITICAL(&driveLock);
+
+    if (command != 0 && millis() - requestedAt > MOTOR_TIMEOUT_MS) {
+      if (current != 0) safetyStopCount = safetyStopCount + 1;
+      command = 0;
+    }
+    if (command != current) {
+      writeMotors(command);
+      current = command;
+    }
+    vTaskDelay(pdMS_TO_TICKS(DRIVE_TASK_PERIOD_MS));
+  }
 }
 
 // This relay module is active LOW: LOW = relay ON, HIGH = relay OFF.
@@ -131,7 +140,7 @@ void sendOk() {
 void webMove(uint8_t command) {
   webActive = true;
   lastWebCommandMs = millis();
-  applyRemoteCommand(command);
+  requestDrive(command);
   sendOk();
 }
 
@@ -289,8 +298,14 @@ void setup() {
   pinMode(LEFT_BIN1, OUTPUT);
   pinMode(LEFT_BIN2, OUTPUT);
   pinMode(RELAY_PIN, OUTPUT);
-  stopRobot();
+  writeMotors(0);
   relayOff();
+
+  // Priority 2: above loop() (1), below the Wi-Fi stack.
+  if (xTaskCreate(driveTask, "drive", 2048, nullptr, 2, nullptr) != pdPASS) {
+    // Motors stay off: nothing else writes the motor pins.
+    Serial.println("Drive task failed to start; motors disabled");
+  }
 
   // The car hosts the web page and receives ESP-NOW on this same channel.
   WiFi.mode(WIFI_AP);
@@ -347,7 +362,7 @@ void loop() {
       Serial.println(packet.control.command);
       lastRemoteCommand = packet.control.command;
     }
-    if (!webActive) applyRemoteCommand(packet.control.command);
+    if (!webActive) requestDrive(packet.control.command);
   }
 
   if (remoteActive && millis() - lastRemotePacketMs > REMOTE_TIMEOUT_MS) {
@@ -362,8 +377,10 @@ void loop() {
     webActive = false;
   }
 
-  if (motorIsMoving && millis() - lastMoveCommandMs > MOTOR_TIMEOUT_MS) {
-    stopRobot();
+  static uint32_t loggedSafetyStops = 0;
+  if (safetyStopCount != loggedSafetyStops) {
+    loggedSafetyStops = safetyStopCount;
+    Serial.println("Safety stop: no drive command in time");
   }
 
   server.handleClient();

@@ -137,7 +137,34 @@ void sendOk() {
   server.send(204);
 }
 
+// Every request from the web page carries the page's random id (sid) and an
+// increasing counter (seq). Requests use separate connections and can arrive
+// out of order, so a late "forward" could otherwise restart the car after
+// "stop". Drive and relay commands are ordered separately, so a relay click
+// can never cause an older stop to be ignored.
+String lastWebSession;
+uint32_t lastDriveSeq = 0;
+uint32_t lastRelaySeq = 0;
+
+bool isFreshWebRequest(uint32_t &lastSeq) {
+  String session = server.arg("sid");
+  if (session.isEmpty()) return true;  // Manual request (e.g. curl): no ordering.
+  uint32_t seq = strtoul(server.arg("seq").c_str(), nullptr, 10);
+  if (session != lastWebSession) {  // Page reloaded or another device.
+    lastWebSession = session;
+    lastDriveSeq = 0;
+    lastRelaySeq = 0;
+  }
+  if (seq <= lastSeq) return false;
+  lastSeq = seq;
+  return true;
+}
+
 void webMove(uint8_t command) {
+  if (!isFreshWebRequest(lastDriveSeq)) {
+    sendOk();
+    return;
+  }
   webActive = true;
   lastWebCommandMs = millis();
   requestDrive(command);
@@ -225,7 +252,11 @@ void handleRoot() {
   <script>
     let activeCommand = null;
     let repeatTimer = null;
-    const send = command => fetch('/' + command, { cache: 'no-store' }).catch(() => {});
+    // sid + seq let the car ignore requests that arrive out of order.
+    const sid = Math.random().toString(36).slice(2, 10);
+    let seq = 0;
+    const send = command =>
+      fetch('/' + command + '?sid=' + sid + '&seq=' + (++seq), { cache: 'no-store' }).catch(() => {});
 
     function start(command) {
       if (activeCommand === command) return;
@@ -324,9 +355,21 @@ void setup() {
   server.on("/backward", []() { webMove(2); });
   server.on("/left", []() { webMove(3); });
   server.on("/right", []() { webMove(4); });
-  server.on("/stop", []() { webActive = false; stopRobot(); sendOk(); });
-  server.on("/relay-on", []() { relayOn(); sendOk(); });
-  server.on("/relay-off", []() { relayOff(); sendOk(); });
+  server.on("/stop", []() {
+    if (isFreshWebRequest(lastDriveSeq)) {
+      webActive = false;
+      stopRobot();
+    }
+    sendOk();
+  });
+  server.on("/relay-on", []() {
+    if (isFreshWebRequest(lastRelaySeq)) relayOn();
+    sendOk();
+  });
+  server.on("/relay-off", []() {
+    if (isFreshWebRequest(lastRelaySeq)) relayOff();
+    sendOk();
+  });
   server.begin();
 
   Serial.print("Open: http://");

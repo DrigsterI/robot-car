@@ -10,7 +10,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 - [x] 🔴 **The car can keep driving for up to 5 s with no commands.** All three safety stops are checked in `loop()`. `server.handleClient()` waits up to 5 s for a slow web client to send its request or receive its response (`HTTP_MAX_DATA_WAIT` / `HTTP_MAX_SEND_WAIT`), and the loop stops during that wait. If a phone loses Wi-Fi in the middle of a request, the motors keep running until the wait ends.
   *Fix:* move the motor timeouts into their own FreeRTOS task (or an `esp_timer`) that stops the motors no matter what `loop()` is doing. Optionally also switch to an async web server or WebSocket (see 2.1).
-- [ ] 🔴 **A late "forward" request can restart the car after STOP.** Each web command is a separate `fetch()`, which can use its own TCP connection, so requests can arrive out of order. A "forward" that arrives just after "stop" drives the car again for up to 500 ms.
+- [x] 🔴 **A late "forward" request can restart the car after STOP.** Each web command is a separate `fetch()`, which can use its own TCP connection, so requests can arrive out of order. A "forward" that arrives just after "stop" drives the car again for up to 500 ms.
   *Fix:* add a sequence number to each request (`/cmd?c=forward&seq=42`) and ignore anything older than the last one. A WebSocket also fixes this, because it keeps messages in order.
 - [ ] 🔴 **Instant reversal.** The web page can switch straight from forward to backward (hold W, press S) without stopping in between. The gamepad already stops first. Instant reversal causes a big current spike, which can reset E1.
   *Fix:* in the car's firmware, stop the motors for about 50 ms before any change of direction, so it works for every input.

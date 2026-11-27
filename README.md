@@ -66,6 +66,8 @@ The web page also sends a stop when you release a button or key, or switch away 
 | `/stop` | Stop and hand control back to the gamepad |
 | `/relay-on`, `/relay-off` | Turn the relay on or off |
 
+The page adds `?sid=<random page id>&seq=<counter>` to every request. Requests can arrive out of order, so the car ignores any drive request (`/forward` … `/stop`) older than the newest one it has handled, and does the same separately for relay requests. Requests without `sid`, such as from `curl`, are always accepted.
+
 ### Radio message format
 
 8 bytes. The two sketches must define `ControlPacket` exactly the same way.
@@ -192,6 +194,7 @@ Close the serial monitor before uploading, because both need the same port.
 ### Fixed
 
 - The safety stops ran in `loop()`, so the car could keep driving for up to 5 s while the web server waited on a slow client. A separate task now owns the motor pins and stops them 500 ms after the last drive command.
+- A "forward" request arriving after a newer "stop" could restart the car. Web requests now carry a page id and a counter, and older ones are ignored.
 
 - The web page's 4.7 KB HTML was copied onto the stack on every page load, which could crash the car. It is now `static`, so it stays in flash.
 - The relay could toggle by itself when the car rebooted while the gamepad stayed on. The car now takes the gamepad's current press count when it first hears it.

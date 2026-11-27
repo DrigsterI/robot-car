@@ -27,7 +27,7 @@ robot-car/
 |---|---|
 | Stick calibration | At boot it averages 20 readings and uses that as the stick's center. **Leave the stick alone while it powers on.** |
 | Direction reading | Reads the stick every 10 ms and takes the middle value of 3 readings to filter out noise. |
-| Deadzone (hysteresis) | Measured as a percentage of the stick's travel on the side it is pushed to: it starts moving at **45 %** (`MOVE_PERCENT`) and keeps moving until the stick is back under **25 %** (`RELEASE_PERCENT`). This stick's readings are lopsided (center ≈ 2600, ends at 0 and 3740), so a fixed distance would make forward/left much more sensitive than backward/right. The ends are set in `JOYSTICK_X/Y_MIN/MAX`. |
+| Deadzone (hysteresis) | Measured as a percentage of the stick's travel on the side it is pushed to: it starts moving at **45 %** (`MOVE_PERCENT`) and keeps moving until the stick is back under **25 %** (`RELEASE_PERCENT`). This keeps every direction equally sensitive even if the two sides of an axis have different travel. The ends are set in `JOYSTICK_X/Y_MIN/MAX`. |
 | Debounce | A new direction must be read 4 times in a row (about 40 ms) before it counts. Switching directions always goes through STOP first. |
 | Relay button | Each press toggles the relay on the car. The button is debounced (25 ms), and holding it down counts as one press. |
 | Radio | Broadcasts a control message every **30 ms** over ESP-NOW on Wi-Fi channel **6**. |
@@ -154,7 +154,7 @@ Battery − ─── Buck GND ─── E1 GND ─── TB6612FNG GND
 | GPIO0 | Joystick **VRX** | Analog input |
 | GPIO1 | Joystick **VRY** | Analog input |
 | GPIO10 | Joystick **SW** (press the stick down) | Relay button. Uses the board's internal pull-up resistor. Don't use GPIO8 (RGB LED, boot strapping) or GPIO12/13 (USB). |
-| 3V3 / GND | Joystick power | |
+| 3V3 / GND | Joystick **+5V/VCC** and **GND** | **Must be 3V3, not 5V.** On 5V the stick outputs up to 5 V, more than the ESP32's pins can take. |
 | GPIO8 | Built-in RGB LED | Status LED |
 | GPIO9 | Board's **BOOT** button | Only used by `JoystickCalibration` |
 | USB-C | USB power (power bank or PC) | No battery yet |
@@ -223,7 +223,7 @@ Close the serial monitor before uploading, because both need the same port.
    - suggested `JOYSTICK_X/Y_MIN/MAX` (the measured ends of each axis), `MOVE_PERCENT` (45 %) and `RELEASE_PERCENT` (25 %, raised if the noise at rest is high)
 4. Copy the suggested values into `HandheldGamepad.ino` and upload `HandheldGamepad` again.
 
-Last calibration of this stick: center X=2611 Y=2578, noise 25/43, range 0..3740 on both axes, orientation OK.
+Last calibration of this stick (powered from 3V3): center X=1619 Y=1598, noise 20/44, range X 0..3303 and Y 0..3307, orientation OK.
 
 You don't need to copy the center: `HandheldGamepad` measures it at every boot.
 

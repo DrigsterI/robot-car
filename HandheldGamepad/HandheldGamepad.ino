@@ -2,7 +2,8 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 
-// Same wires as the first test: VRX=GPIO0, VRY=GPIO1, joystick power=3V3/GND.
+// VRX=GPIO0, VRY=GPIO1. Joystick power must be 3V3, never 5V: on 5V the stick
+// outputs more than the ESP32's pins can take.
 // Joystick SW (press the stick down) goes to GPIO10 and toggles the relay.
 // Not GPIO8: that is the built-in RGB LED and a boot strapping pin.
 // Not GPIO12/13: those are the built-in USB's data lines.
@@ -11,14 +12,14 @@ const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BUTTON_PIN = 10;
 const uint8_t RADIO_CHANNEL = 6;  // Same as RobotMain.
 const uint8_t BROADCAST_ADDRESS[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-// Readings at the ends of each axis, measured with JoystickCalibration.
-// The center (measured at boot) is ~2600, not halfway, so the two sides of
-// an axis have very different travel. Thresholds are therefore a percentage
-// of the travel on the side the stick is pushed to.
+// Readings at the ends of each axis, measured with JoystickCalibration
+// (joystick powered from 3V3). The two sides of an axis don't have exactly
+// the same travel, so thresholds are a percentage of the travel on the side
+// the stick is pushed to. The center is measured at every boot.
 const int JOYSTICK_X_MIN = 0;
-const int JOYSTICK_X_MAX = 3740;
+const int JOYSTICK_X_MAX = 3303;
 const int JOYSTICK_Y_MIN = 0;
-const int JOYSTICK_Y_MAX = 3740;
+const int JOYSTICK_Y_MAX = 3307;
 const int MOVE_PERCENT = 45;     // Start moving at 45 % of the travel.
 const int RELEASE_PERCENT = 25;  // Keep moving until the stick is back under 25 %.
 const unsigned long SAMPLE_INTERVAL_MS = 10;

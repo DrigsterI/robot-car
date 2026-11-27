@@ -22,6 +22,13 @@ const int JOYSTICK_Y_MIN = 0;
 const int JOYSTICK_Y_MAX = 3307;
 const int MOVE_PERCENT = 45;     // Start moving at 45 % of the travel.
 const int RELEASE_PERCENT = 25;  // Keep moving until the stick is back under 25 %.
+// Boot calibration is only accepted when the stick is at rest: the readings
+// must be steady, and their average must lie in the middle part of each axis
+// (not pushed). Otherwise it retries, and the radio stays off until then.
+const int CENTER_SAMPLES = 20;
+const int CENTER_MAX_NOISE = 100;       // Max - min of the samples; at rest ~20-45.
+const int CENTER_EDGE_MARGIN_PERCENT = 30;  // Center must be >30 % away from both ends.
+const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
 const unsigned long SAMPLE_INTERVAL_MS = 10;
 const uint8_t REQUIRED_SAMPLES = 4; // About 40 ms of the same direction.
 const unsigned long SEND_INTERVAL_MS = 30;
@@ -165,21 +172,53 @@ const char *commandName(uint8_t command) {
   return "STOP";
 }
 
+bool insideMiddle(int value, int low, int high) {
+  int margin = (long)(high - low) * CENTER_EDGE_MARGIN_PERCENT / 100;
+  return value >= low + margin && value <= high - margin;
+}
+
+// One attempt: true (and sets centerX/centerY) if the stick is at rest.
+bool tryCalibrateCenter() {
+  long sumX = 0, sumY = 0;
+  int loX = 4095, hiX = 0, loY = 4095, hiY = 0;
+  for (int i = 0; i < CENTER_SAMPLES; i++) {
+    int x = analogRead(JOYSTICK_X_PIN);
+    int y = analogRead(JOYSTICK_Y_PIN);
+    sumX += x;
+    sumY += y;
+    loX = min(loX, x); hiX = max(hiX, x);
+    loY = min(loY, y); hiY = max(hiY, y);
+    delay(5);
+  }
+  int x = sumX / CENTER_SAMPLES;
+  int y = sumY / CENTER_SAMPLES;
+  bool steady = hiX - loX <= CENTER_MAX_NOISE && hiY - loY <= CENTER_MAX_NOISE;
+  bool centered = insideMiddle(x, JOYSTICK_X_MIN, JOYSTICK_X_MAX) &&
+                  insideMiddle(y, JOYSTICK_Y_MIN, JOYSTICK_Y_MAX);
+  if (!steady || !centered) {
+    Serial.printf("Let go of the stick (X=%d Y=%d, noise %d/%d%s%s)\n", x, y,
+                  hiX - loX, hiY - loY, steady ? "" : ", moving",
+                  centered ? "" : ", not centered");
+    return false;
+  }
+  centerX = x;
+  centerY = y;
+  return true;
+}
+
 void setup() {
   Serial.begin(115200);
+  // Give a serial monitor a moment to connect so the boot messages are seen.
+  unsigned long serialWaitStart = millis();
+  while (!Serial && millis() - serialWaitStart < STARTUP_SERIAL_WAIT_MS) delay(10);
+
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   analogReadResolution(12);
 
-  // Keep the stick centered while the controller starts.
-  long sumX = 0;
-  long sumY = 0;
-  for (int i = 0; i < 20; i++) {
-    sumX += analogRead(JOYSTICK_X_PIN);
-    sumY += analogRead(JOYSTICK_Y_PIN);
-    delay(5);
-  }
-  centerX = sumX / 20;
-  centerY = sumY / 20;
+  // Yellow until the stick is at rest. Nothing is sent before that, so the
+  // car stays stopped.
+  setLed(LED_LEVEL, LED_LEVEL * 2 / 3, 0);
+  while (!tryCalibrateCenter()) delay(900);  // About one message per second.
   Serial.printf("Stick center: X=%d Y=%d\n", centerX, centerY);
 
   WiFi.mode(WIFI_STA);

@@ -25,7 +25,7 @@ robot-car/
 
 | Feature | Behaviour |
 |---|---|
-| Stick calibration | At boot it averages 20 readings and uses that as the stick's center. **Leave the stick alone while it powers on.** |
+| Stick calibration | At boot it averages 20 readings as the stick's center, but only accepts them if they're steady (max − min ≤ 100) and in the middle part of each axis (more than 30 % away from both ends). Otherwise the LED stays **yellow**, it prints "Let go of the stick" every second and retries. The radio stays off until then, so the car can't drive from a stick that was pushed during power-on. |
 | Direction reading | Reads the stick every 10 ms and takes the middle value of 3 readings to filter out noise. |
 | Deadzone (hysteresis) | Measured as a percentage of the stick's travel on the side it is pushed to: it starts moving at **45 %** (`MOVE_PERCENT`) and keeps moving until the stick is back under **25 %** (`RELEASE_PERCENT`). This keeps every direction equally sensitive even if the two sides of an axis have different travel. The ends are set in `JOYSTICK_X/Y_MIN/MAX`. |
 | Debounce | A new direction must be read 4 times in a row (about 40 ms) before it counts. Switching directions always goes through STOP first. |
@@ -258,7 +258,7 @@ You don't need to copy the center: `HandheldGamepad` measures it at every boot.
 5. **The channel is fixed.** Both sketches use `RADIO_CHANNEL = 6`. Change it in both places, or the car won't hear the gamepad.
 6. **The message format is defined twice.** `ControlPacket` is copied in both sketches. If you change it in one, change it in the other and increase `version` in both.
 7. **Joystick direction depends on how it's mounted.** Stick up (Y below center) means forward. If yours is mounted rotated, swap the comparisons in `getCommand()`.
-8. **Keep the stick centered at power-on.** The gamepad calibrates its center during the first ~100 ms.
+8. **Let go of the stick at power-on.** If it's pushed, the gamepad waits (yellow LED) until it's released. A stick held only slightly off center, within the middle 40 %, can still be accepted as the center and would make that direction a bit more sensitive.
 9. **The relay button is on the stick.** Pressing the stick down to toggle the relay can tilt it a little. The 45 % threshold and the 40 ms direction filter should keep this from moving the car, but a hard, sideways press could cause a short movement command.
 
 ### Fixed

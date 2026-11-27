@@ -1,0 +1,192 @@
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+
+// Same wires as the first test: VRX=GPIO0, VRY=GPIO1, joystick power=3V3/GND.
+// Separate button goes between GPIO2 and GND. Joystick SW is unused.
+const uint8_t JOYSTICK_X_PIN = 0;
+const uint8_t JOYSTICK_Y_PIN = 1;
+const uint8_t BUTTON_PIN = 2;
+const uint8_t RADIO_CHANNEL = 6;  // Same as RobotMain.
+const uint8_t BROADCAST_ADDRESS[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+const int MOVE_THRESHOLD = 750;     // Stick must move well away from center.
+const int RELEASE_THRESHOLD = 400;  // Keep moving until stick comes near center.
+const unsigned long SAMPLE_INTERVAL_MS = 10;
+const uint8_t REQUIRED_SAMPLES = 4; // About 40 ms of the same direction.
+const unsigned long SEND_INTERVAL_MS = 30;
+const unsigned long BUTTON_DEBOUNCE_MS = 25;
+const unsigned long SEND_CALLBACK_TIMEOUT_MS = 100;  // Resend if no send callback.
+
+struct ControlPacket {
+  uint8_t magic;
+  uint8_t version;
+  uint8_t command;
+  uint8_t relayPressCount;
+  uint32_t senderSession;
+};
+
+bool radioReady = false;
+volatile bool sendReady = true;
+int centerX = 2048;
+int centerY = 2048;
+uint8_t relayPressCount = 0;
+uint32_t senderSession = 0;
+bool lastButtonReading = false;
+bool buttonPressed = false;
+unsigned long lastButtonChangeMs = 0;
+unsigned long lastSendMs = 0;
+unsigned long lastStatusMs = 0;
+uint8_t lastCommand = 255;
+uint8_t stableCommand = 0;
+uint8_t candidateCommand = 0;
+uint8_t candidateSamples = 0;
+unsigned long lastSampleMs = 0;
+int joystickX = 2048;
+int joystickY = 2048;
+
+void onRadioSent(const esp_now_send_info_t *info, esp_now_send_status_t status) {
+  sendReady = true;
+}
+
+void readButton(unsigned long now) {
+  bool reading = digitalRead(BUTTON_PIN) == LOW;
+  if (reading != lastButtonReading) lastButtonChangeMs = now;
+  if (now - lastButtonChangeMs >= BUTTON_DEBOUNCE_MS && reading != buttonPressed) {
+    buttonPressed = reading;
+    if (buttonPressed) {
+      relayPressCount++;  // One count per press, not while button is held.
+      Serial.println("Relay button pressed");
+    }
+  }
+  lastButtonReading = reading;
+}
+
+// 0=stop, 1=forward, 2=backward, 3=left, 4=right.
+uint8_t getCommand(int x, int y, int threshold) {
+  if (y < centerY - threshold) return 1;
+  if (y > centerY + threshold) return 2;
+  if (x < centerX - threshold) return 3;
+  if (x > centerX + threshold) return 4;
+  return 0;
+}
+
+int median3(int a, int b, int c) {
+  if (a > b) { int temp = a; a = b; b = temp; }
+  if (b > c) { int temp = b; b = c; c = temp; }
+  if (a > b) b = a;
+  return b;
+}
+
+void updateJoystick() {
+  joystickX = median3(analogRead(JOYSTICK_X_PIN), analogRead(JOYSTICK_X_PIN),
+                      analogRead(JOYSTICK_X_PIN));
+  joystickY = median3(analogRead(JOYSTICK_Y_PIN), analogRead(JOYSTICK_Y_PIN),
+                      analogRead(JOYSTICK_Y_PIN));
+
+  uint8_t reading = getCommand(joystickX, joystickY, MOVE_THRESHOLD);
+  if (stableCommand != 0 && reading == 0 &&
+      getCommand(joystickX, joystickY, RELEASE_THRESHOLD) == stableCommand) {
+    reading = stableCommand;
+  }
+
+  if (reading == stableCommand) {
+    candidateSamples = 0;
+  } else if (reading == 0) {
+    stableCommand = 0;  // Stop immediately when stick returns to center.
+    candidateSamples = 0;
+  } else {
+    stableCommand = 0;  // Stop before changing to another direction.
+    if (reading == candidateCommand) candidateSamples++;
+    else {
+      candidateCommand = reading;
+      candidateSamples = 1;
+    }
+    if (candidateSamples >= REQUIRED_SAMPLES) {
+      stableCommand = reading;
+      candidateSamples = 0;
+    }
+  }
+}
+
+const char *commandName(uint8_t command) {
+  if (command == 1) return "FORWARD";
+  if (command == 2) return "BACKWARD";
+  if (command == 3) return "LEFT";
+  if (command == 4) return "RIGHT";
+  return "STOP";
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  analogReadResolution(12);
+
+  // Keep the stick centered while the controller starts.
+  long sumX = 0;
+  long sumY = 0;
+  for (int i = 0; i < 20; i++) {
+    sumX += analogRead(JOYSTICK_X_PIN);
+    sumY += analogRead(JOYSTICK_Y_PIN);
+    delay(5);
+  }
+  centerX = sumX / 20;
+  centerY = sumY / 20;
+  Serial.printf("Stick center: X=%d Y=%d\n", centerX, centerY);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setChannel(RADIO_CHANNEL);
+  esp_wifi_set_ps(WIFI_PS_NONE);
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("ESP-NOW start failed");
+    return;
+  }
+  esp_now_register_send_cb(onRadioSent);
+
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, BROADCAST_ADDRESS, 6);
+  peer.channel = RADIO_CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  if (esp_now_add_peer(&peer) != ESP_OK) {
+    Serial.println("ESP-NOW peer failed");
+    return;
+  }
+
+  senderSession = esp_random();
+  radioReady = true;
+  Serial.println("Handheld ready. Button toggles relay.");
+}
+
+void loop() {
+  unsigned long now = millis();
+  readButton(now);
+  if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
+    lastSampleMs = now;
+    updateJoystick();
+  }
+  // If the send callback never arrives, do not stay silent forever.
+  if (!sendReady && now - lastSendMs >= SEND_CALLBACK_TIMEOUT_MS) sendReady = true;
+  if (!radioReady || !sendReady || now - lastSendMs < SEND_INTERVAL_MS) {
+    delay(1);
+    return;
+  }
+
+  uint8_t command = stableCommand;
+  ControlPacket packet = {0xA5, 2, command, relayPressCount, senderSession};
+
+  sendReady = false;
+  lastSendMs = now;
+  esp_err_t result = esp_now_send(BROADCAST_ADDRESS,
+                                  reinterpret_cast<const uint8_t *>(&packet),
+                                  sizeof(packet));
+  if (result != ESP_OK) {
+    sendReady = true;
+    Serial.printf("Radio send error: %d\n", result);
+  }
+
+  if (command != lastCommand || now - lastStatusMs >= 2000) {
+    Serial.printf("%s  X=%d Y=%d\n", commandName(command), joystickX, joystickY);
+    lastCommand = command;
+    lastStatusMs = now;
+  }
+  delay(1);
+}

@@ -1,0 +1,194 @@
+# Robot Car
+
+A two-wheeled robot car built on ESP32-C6 boards. You can drive it two ways:
+
+- **Handheld gamepad**: a second ESP32 with a joystick and a button. It talks to the car directly over ESP-NOW, with no router in between.
+- **Web page**: any phone or laptop that joins the car's own Wi-Fi network.
+
+The car also has firmware support for a relay, which you toggle with the gamepad button or the web page. The relay isn't wired up yet.
+
+**Goal: redundancy.** The finished car will have two ESP32-C6 controllers (E1, E2) and two motor drivers, so it keeps driving if one of them fails. Right now only E1 and one driver are installed. See [Future plans](#future-plans).
+
+```
+robot-car/
+  RobotMain/RobotMain.ino              # firmware for the car
+  HandheldGamepad/HandheldGamepad.ino  # firmware for the controller
+  .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
+```
+
+---
+
+## Functions
+
+### Handheld gamepad (`HandheldGamepad`)
+
+| Feature | Behaviour |
+|---|---|
+| Stick calibration | At boot it averages 20 readings and uses that as the stick's center. **Leave the stick alone while it powers on.** |
+| Direction reading | Reads the stick every 10 ms and takes the middle value of 3 readings to filter out noise. |
+| Deadzone (hysteresis) | The stick must move **750** (out of 4096) from center to start moving. It keeps moving until the stick comes back within **400** of center. |
+| Debounce | A new direction must be read 4 times in a row (about 40 ms) before it counts. Switching directions always goes through STOP first. |
+| Relay button | Each press toggles the relay on the car. The button is debounced (25 ms), and holding it down counts as one press. |
+| Radio | Broadcasts a control message every **30 ms** over ESP-NOW on Wi-Fi channel **6**. |
+
+Directions: 0 = stop, 1 = forward, 2 = backward, 3 = left, 4 = right. Only one direction at a time; there's no diagonal driving.
+
+### Robot car (`RobotMain`)
+
+| Feature | Behaviour |
+|---|---|
+| Wi-Fi network | Creates its own network **`Robot-Car`**, password **`robotcar123`**, on channel 6 |
+| Web control | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive. **Space** or **STOP** stops. Separate buttons turn the relay on and off. |
+| Gamepad receiver | Listens for ESP-NOW messages on the same channel and ignores anything with the wrong ID byte, version or length |
+| Who's in control | **The web page wins.** While web commands are arriving, the gamepad's movement commands are ignored. The gamepad's relay button still works. |
+| Motor control | TB6612FNG motor driver. Full speed only, no speed control. To stop, it switches the motors off and lets the wheels coast. |
+
+#### Safety stops
+
+The car stops by itself when any of these happens:
+
+| Condition | Timeout |
+|---|---|
+| No message from the gamepad | 450 ms |
+| No command from the web page (the page resends every 150 ms while you hold a button) | 500 ms |
+| No movement command of any kind | 700 ms |
+
+The web page also sends a stop when you release a button or key, or switch away from the browser tab.
+
+#### Web addresses
+
+| Address | Action |
+|---|---|
+| `/` | Control page |
+| `/forward`, `/backward`, `/left`, `/right` | Drive (must be resent within 500 ms or the car stops) |
+| `/stop` | Stop and hand control back to the gamepad |
+| `/relay-on`, `/relay-off` | Turn the relay on or off |
+
+### Radio message format
+
+8 bytes. The two sketches must define `ControlPacket` exactly the same way.
+
+| Byte(s) | Field | Value |
+|---|---|---|
+| 0 | `magic` | ID byte, always `0xA5` |
+| 1 | `version` | `2` |
+| 2 | `command` | Direction, 0–4 |
+| 3 | `relayPressCount` | How many times the button has been pressed (wraps around at 255) |
+| 4–7 | `senderSession` | Random number picked each time the gamepad boots |
+
+---
+
+## Pinout
+
+### Robot car: E1
+
+| ESP32-C6 pin | Connects to | Notes |
+|---|---|---|
+| GPIO18 | TB6612FNG **AIN1** | Right motor (AO1/AO2) |
+| GPIO19 | TB6612FNG **AIN2** | Right motor |
+| GPIO20 | TB6612FNG **BIN1** | Left motor (BO1/BO2) |
+| GPIO21 | TB6612FNG **BIN2** | Left motor |
+| GPIO22 | Relay module **IN** | *Not connected yet.* Relay switches on when the pin is LOW |
+| 3V3 | TB6612FNG **VCC**, **PWMA**, **PWMB**, **STBY** | PWMA/PWMB tied high means motors always run at full speed |
+| 5V | Buck converter 5 V output | Powers E1 |
+| GND | TB6612FNG GND, buck GND, battery − | **All grounds must be connected together** |
+| — | TB6612FNG **VM** | Buck converter 5 V output |
+
+| TB6612FNG output | Motor |
+|---|---|
+| AO1 / AO2 | Right motor |
+| BO1 / BO2 | Left motor |
+
+### Power (car)
+
+| Part | Details |
+|---|---|
+| Battery | 2 × 18650 Li-ion **in series (2S)**: 6.0–8.4 V, 7.4 V nominal |
+| DC-DC converter | LAOMAO DM0019X6 step-down (buck), set to **5 V** output |
+| Motor driver | TB6612FNG module (board marked TB408A2) |
+| Boards | E1 (ESP32-C6, runs `RobotMain`). E2 (ESP32-C6) is not connected yet. |
+
+```
+2S 18650 (6.0–8.4 V) ──► Buck DM0019X6 (5 V out) ──┬──► E1 5V pin
+                                                    ├──► TB6612FNG VM (motors)
+                                                    └──► Relay module VCC (not connected yet)
+Battery − ─── Buck GND ─── E1 GND ─── TB6612FNG GND
+```
+
+- **Tune the buck converter before connecting anything.** Adjust it to 5.0 V with a multimeter first. If it's set too high, it can destroy the ESP32.
+- **Never power E1 from USB-C and the 5 V pin at the same time** unless the board has a protection diode. Disconnect the battery while flashing, or check the board's schematic first.
+- **The cells have no protection.** Without a charger/BMS there's no cutoff for over-discharge, overcharge or short circuit. Use cells with built-in protection or add a 2S BMS, and charge them in an external charger. Don't let either cell drop below about 3.0 V.
+- **Add a capacitor on the 5 V rail** (≥ 470 µF near the TB6612 VM pin). Without it, the current spike when the motors start can dip the 5 V rail enough to reset E1.
+
+### Handheld gamepad
+
+| ESP32-C6 pin | Connects to | Notes |
+|---|---|---|
+| GPIO0 | Joystick **VRX** | Analog input |
+| GPIO1 | Joystick **VRY** | Analog input |
+| GPIO2 | Push button (other side → GND) | Uses the board's internal pull-up resistor |
+| 3V3 / GND | Joystick power | The joystick's own **SW** pin is not used |
+| USB-C | USB power (power bank or PC) | No battery yet |
+
+---
+
+## Future plans
+
+**Redundancy:** add E2 (already on the car, not wired) and a second TB6612FNG, so the car keeps driving if one ESP32 or one driver fails. Not started yet. Points to settle first:
+
+- Never let two drivers drive the same motor at once. Either give each driver its own motors, or wire each driver's **STBY** pin to a GPIO so only one driver is switched on.
+- E1 and E2 need a way to decide who drives, for example a regular "I'm alive" signal from E1 that E2 watches.
+- Only one board should host the `Robot-Car` network.
+- The battery and buck converter remain a single point of failure.
+
+---
+
+## Building & flashing
+
+Requires **Arduino-ESP32 core 3.3 or newer** (tested to compile with 4.0.0). The ESP-NOW callback signatures don't exist in older versions. For the same reason, PlatformIO's official `espressif32` platform can't build this code; use `arduino-cli` or the community *pioarduino* fork instead.
+
+```sh
+arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core update-index
+arduino-cli core install esp32:esp32
+
+FQBN=esp32:esp32:esp32c6:CDCOnBoot=cdc   # CDCOnBoot=cdc is needed for Serial output over the board's USB
+
+arduino-cli compile --fqbn $FQBN RobotMain
+arduino-cli upload  --fqbn $FQBN -p /dev/ttyACM0 RobotMain
+arduino-cli monitor -p /dev/ttyACM0 -c baudrate=115200
+```
+
+Repeat for `HandheldGamepad`. Run `arduino-cli board list` to find the port. On Arch-based Linux, add your user to the `uucp` group for serial port access.
+
+### In VSCodium
+
+Open the `robot-car` folder, then use **Terminal → Run Task…**:
+
+| Task | What it does |
+|---|---|
+| **Compile** (also **Ctrl+Shift+B**) | Builds the sketch you pick, with all warnings on |
+| **Upload** | Builds and flashes the sketch you pick to the port you enter |
+| **Serial monitor** | Opens the serial output at 115200 baud |
+| **List boards** | Shows the connected boards and their ports |
+
+Close the serial monitor before uploading, because both need the same port.
+
+---
+
+## Caveats
+
+1. **Left and right are swapped in the code.** Command 3 (left) calls `turnRight()` and command 4 (right) calls `turnLeft()`, from both the gamepad and the web page. This makes up for the motor wiring. If you rewire the motors, check the turning directions again.
+2. **The relay may click at power-on.** GPIO22 floats until `setup()` drives it HIGH, and the relay switches on when the pin is LOW. Add a pull-up resistor on IN if the click matters.
+3. **No authentication.** Anyone nearby who sends ESP-NOW broadcasts on channel 6 in the same format can drive the car. Anyone who knows the Wi-Fi password can use the web page.
+4. **Full speed only.** PWMA/PWMB are tied to 3V3. Connect them to GPIOs and use `analogWrite`/LEDC to get speed control.
+5. **The channel is fixed.** Both sketches use `RADIO_CHANNEL = 6`. Change it in both places, or the car won't hear the gamepad.
+6. **The message format is defined twice.** `ControlPacket` is copied in both sketches. If you change it in one, change it in the other and increase `version` in both.
+7. **Joystick direction depends on how it's mounted.** Stick up (Y below center) means forward. If yours is mounted rotated, swap the comparisons in `getCommand()`.
+8. **Keep the stick centered at power-on.** The gamepad calibrates its center during the first ~100 ms.
+
+### Fixed
+
+- The web page's 4.7 KB HTML was copied onto the stack on every page load, which could crash the car. It is now `static`, so it stays in flash.
+- The relay could toggle by itself when the car rebooted while the gamepad stayed on. The car now takes the gamepad's current press count when it first hears it.
+- The gamepad stopped transmitting for good if an ESP-NOW send confirmation was lost. It now retries after 100 ms.

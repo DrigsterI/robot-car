@@ -1,0 +1,37 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    { "id": "sketch", "type": "pickString", "description": "Sketch",
+      "options": ["RobotMain", "HandheldGamepad"], "default": "RobotMain" },
+    { "id": "port", "type": "promptString", "description": "Serial port",
+      "default": "/dev/ttyACM0" }
+  ],
+  "tasks": [
+    {
+      "label": "Compile",
+      "type": "shell",
+      "command": "arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc --warnings all ${input:sketch}",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Upload",
+      "type": "shell",
+      "command": "arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc --upload -p ${input:port} ${input:sketch}",
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Serial monitor",
+      "type": "shell",
+      "command": "arduino-cli monitor -p ${input:port} -c baudrate=115200",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "List boards",
+      "type": "shell",
+      "command": "arduino-cli board list",
+      "problemMatcher": []
+    }
+  ]
+}

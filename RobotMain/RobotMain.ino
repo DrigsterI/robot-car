@@ -1,0 +1,371 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+
+const char *WIFI_NAME = "Robot-Car";
+const char *WIFI_PASSWORD = "robotcar123";
+const uint8_t RADIO_CHANNEL = 6;  // Must match the handheld ESP.
+const unsigned long REMOTE_TIMEOUT_MS = 450;
+const unsigned long WEB_TIMEOUT_MS = 500;
+
+// TB6612FNG: PWMA, PWMB and STBY connect to ESP 3V3 for full speed.
+// VCC connects to ESP 3V3. VM connects to the 5V buck converter output.
+// AO1/AO2 = right motor, BO1/BO2 = left motor. All grounds are common.
+const uint8_t RIGHT_AIN1 = 18;
+const uint8_t RIGHT_AIN2 = 19;
+const uint8_t LEFT_BIN1 = 20;
+const uint8_t LEFT_BIN2 = 21;
+const uint8_t RELAY_PIN = 22;
+
+const unsigned long MOTOR_TIMEOUT_MS = 700;
+
+WebServer server(80);
+bool motorIsMoving = false;
+unsigned long lastMoveCommandMs = 0;
+bool remoteActive = false;
+unsigned long lastRemotePacketMs = 0;
+bool webActive = false;
+unsigned long lastWebCommandMs = 0;
+uint8_t lastRemoteCommand = 255;
+bool relayIsOn = false;
+uint32_t lastSenderSession = 0;
+uint8_t lastRelayPressCount = 0;
+
+struct ControlPacket {
+  uint8_t magic;
+  uint8_t version;
+  uint8_t command;
+  uint8_t relayPressCount;
+  uint32_t senderSession;
+};
+
+struct RemotePacket {
+  ControlPacket control;
+  unsigned long receivedAtMs;
+};
+QueueHandle_t remoteQueue;
+
+// Sent by HandheldGamepad. 0=stop, 1=forward, 2=backward, 3=left, 4=right.
+void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int length) {
+  if (length != sizeof(ControlPacket)) return;
+  RemotePacket packet;
+  memcpy(&packet.control, data, sizeof(ControlPacket));
+  if (packet.control.magic != 0xA5 || packet.control.version != 2 ||
+      packet.control.command > 4) return;
+  packet.receivedAtMs = millis();
+  xQueueOverwrite(remoteQueue, &packet);
+}
+
+void applyRemoteCommand(uint8_t command) {
+  if (command == 0) stopRobot();
+  else if (command == 1) moveForward();
+  else if (command == 2) moveBackward();
+  // Same physical directions as the web page's left/right buttons.
+  else if (command == 3) turnRight();
+  else if (command == 4) turnLeft();
+}
+
+
+// TB6612FNG direction inputs: HIGH/LOW and LOW/HIGH spin opposite ways.
+// Both LOW in stopRobot() let the wheels coast to a stop.
+void setMotor(uint8_t pin1, uint8_t pin2, bool forward) {
+  digitalWrite(pin1, forward ? HIGH : LOW);
+  digitalWrite(pin2, forward ? LOW : HIGH);
+}
+
+void markMoving() {
+  motorIsMoving = true;
+  lastMoveCommandMs = millis();
+}
+
+void moveForward() {
+  setMotor(RIGHT_AIN1, RIGHT_AIN2, true);
+  setMotor(LEFT_BIN1, LEFT_BIN2, true);
+  markMoving();
+}
+
+void moveBackward() {
+  setMotor(RIGHT_AIN1, RIGHT_AIN2, false);
+  setMotor(LEFT_BIN1, LEFT_BIN2, false);
+  markMoving();
+}
+
+void turnLeft() {
+  setMotor(RIGHT_AIN1, RIGHT_AIN2, true);
+  setMotor(LEFT_BIN1, LEFT_BIN2, false);
+  markMoving();
+}
+
+void turnRight() {
+  setMotor(RIGHT_AIN1, RIGHT_AIN2, false);
+  setMotor(LEFT_BIN1, LEFT_BIN2, true);
+  markMoving();
+}
+
+void stopRobot() {
+  digitalWrite(RIGHT_AIN1, LOW);
+  digitalWrite(RIGHT_AIN2, LOW);
+  digitalWrite(LEFT_BIN1, LOW);
+  digitalWrite(LEFT_BIN2, LOW);
+  motorIsMoving = false;
+}
+
+// This relay module is active LOW: LOW = relay ON, HIGH = relay OFF.
+void relayOn() {
+  digitalWrite(RELAY_PIN, LOW);
+  relayIsOn = true;
+}
+
+void relayOff() {
+  digitalWrite(RELAY_PIN, HIGH);
+  relayIsOn = false;
+}
+
+void sendOk() {
+  server.send(204);
+}
+
+void webMove(uint8_t command) {
+  webActive = true;
+  lastWebCommandMs = millis();
+  applyRemoteCommand(command);
+  sendOk();
+}
+
+void handleRoot() {
+  // static: keeps the page in flash instead of copying ~4.7 KB onto the stack.
+  static const char page[] PROGMEM = R"HTML(
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robot car</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: Arial, sans-serif;
+    }
+    main {
+      width: min(92vw, 410px);
+      padding: 24px;
+      text-align: center;
+      background: #1e293b;
+      border-radius: 20px;
+      box-shadow: 0 18px 45px #020617;
+    }
+    h1 { margin: 0 0 6px; font-size: 28px; }
+    .sub { margin: 0 0 20px; color: #94a3b8; }
+    .pad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .move, #stop {
+      min-height: 84px;
+      border: 0;
+      border-radius: 16px;
+      color: white;
+      font-size: 31px;
+      font-weight: bold;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .move { background: #2563eb; box-shadow: 0 4px #1d4ed8; }
+    #stop { background: #dc2626; font-size: 17px; box-shadow: 0 4px #991b1b; }
+    .move:active, #stop:active { transform: translateY(3px); box-shadow: 0 1px currentColor; }
+    .empty { visibility: hidden; }
+    .key { margin-left: 5px; font-size: 12px; color: #bfdbfe; }
+    .relay { margin-top: 18px; display: flex; gap: 10px; }
+    .relay button { flex: 1; min-height: 46px; border: 0; border-radius: 12px; color: white; font-weight: bold; cursor: pointer; }
+    #relay-on { background: #16a34a; }
+    #relay-off { background: #475569; }
+    .help { margin: 20px 0 0; font-size: 14px; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Robot car</h1>
+    <p class="sub">Hold button to move</p>
+    <div class="pad">
+      <div class="empty"></div>
+      <button class="move" data-command="forward" aria-label="Forward">&uarr;<span class="key">W</span></button>
+      <div class="empty"></div>
+      <button class="move" data-command="left" aria-label="Turn left">&larr;<span class="key">A</span></button>
+      <button id="stop" type="button">STOP</button>
+      <button class="move" data-command="right" aria-label="Turn right">&rarr;<span class="key">D</span></button>
+      <div class="empty"></div>
+      <button class="move" data-command="backward" aria-label="Backward">&darr;<span class="key">S</span></button>
+      <div class="empty"></div>
+    </div>
+    <div class="relay">
+      <button id="relay-on" type="button">RELAY ON</button>
+      <button id="relay-off" type="button">RELAY OFF</button>
+    </div>
+    <p class="help">Release button to stop. Space also stops.</p>
+  </main>
+  <script>
+    let activeCommand = null;
+    let repeatTimer = null;
+    const send = command => fetch('/' + command, { cache: 'no-store' }).catch(() => {});
+
+    function start(command) {
+      if (activeCommand === command) return;
+      activeCommand = command;
+      clearInterval(repeatTimer);
+      send(command);
+      repeatTimer = setInterval(() => send(command), 150);
+    }
+
+    function stop() {
+      activeCommand = null;
+      clearInterval(repeatTimer);
+      repeatTimer = null;
+      send('stop');
+    }
+
+    document.querySelectorAll('[data-command]').forEach(button => {
+      button.addEventListener('pointerdown', event => {
+        event.preventDefault();
+        if (button.setPointerCapture) button.setPointerCapture(event.pointerId);
+        start(button.dataset.command);
+      });
+      button.addEventListener('pointerup', stop);
+      button.addEventListener('pointercancel', stop);
+      button.addEventListener('lostpointercapture', stop);
+      button.addEventListener('contextmenu', event => event.preventDefault());
+    });
+
+    document.getElementById('stop').addEventListener('pointerdown', event => {
+      event.preventDefault();
+      stop();
+    });
+
+    document.getElementById('relay-on').addEventListener('click', () => send('relay-on'));
+    document.getElementById('relay-off').addEventListener('click', () => send('relay-off'));
+
+    const keys = { KeyW: 'forward', KeyA: 'left', KeyS: 'backward', KeyD: 'right' };
+    window.addEventListener('keydown', event => {
+      if (event.code === 'Space') {
+        event.preventDefault();
+        stop();
+        return;
+      }
+      const command = keys[event.code];
+      if (!command) return;
+      event.preventDefault();
+      start(command);
+    });
+    window.addEventListener('keyup', event => {
+      const command = keys[event.code];
+      if (command && activeCommand === command) {
+        event.preventDefault();
+        stop();
+      }
+    });
+    window.addEventListener('blur', stop);
+  </script>
+</body>
+</html>
+)HTML";
+
+  server.send_P(200, "text/html; charset=utf-8", page);
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(RIGHT_AIN1, OUTPUT);
+  pinMode(RIGHT_AIN2, OUTPUT);
+  pinMode(LEFT_BIN1, OUTPUT);
+  pinMode(LEFT_BIN2, OUTPUT);
+  pinMode(RELAY_PIN, OUTPUT);
+  stopRobot();
+  relayOff();
+
+  // The car hosts the web page and receives ESP-NOW on this same channel.
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, RADIO_CHANNEL);
+
+  remoteQueue = xQueueCreate(1, sizeof(RemotePacket));
+  if (remoteQueue != nullptr && esp_now_init() == ESP_OK) {
+    esp_now_register_recv_cb(onRemotePacket);
+    Serial.println("Handheld receiver ready");
+  } else {
+    Serial.println("Handheld receiver failed to start");
+  }
+
+  server.on("/", handleRoot);
+  server.on("/forward", []() { webMove(1); });
+  server.on("/backward", []() { webMove(2); });
+  server.on("/left", []() { webMove(3); });
+  server.on("/right", []() { webMove(4); });
+  server.on("/stop", []() { webActive = false; stopRobot(); sendOk(); });
+  server.on("/relay-on", []() { relayOn(); sendOk(); });
+  server.on("/relay-off", []() { relayOff(); sendOk(); });
+  server.begin();
+
+  Serial.print("Open: http://");
+  Serial.println(WiFi.softAPIP());
+}
+
+void loop() {
+  RemotePacket packet;
+  if (remoteQueue != nullptr && xQueueReceive(remoteQueue, &packet, 0) == pdTRUE &&
+      millis() - packet.receivedAtMs <= REMOTE_TIMEOUT_MS) {
+    if (!remoteActive) Serial.println("Handheld connected");
+    remoteActive = true;
+    lastRemotePacketMs = packet.receivedAtMs;
+
+    if (packet.control.senderSession != lastSenderSession) {
+      // New handheld (or this car rebooted): adopt its current count so
+      // presses made before we heard it do not toggle the relay.
+      lastSenderSession = packet.control.senderSession;
+      lastRelayPressCount = packet.control.relayPressCount;
+    }
+    uint8_t newPresses = packet.control.relayPressCount - lastRelayPressCount;
+    if (newPresses != 0) {
+      if (newPresses % 2 == 1) {
+        if (relayIsOn) relayOff();
+        else relayOn();
+        Serial.println(relayIsOn ? "Relay ON" : "Relay OFF");
+      }
+      lastRelayPressCount = packet.control.relayPressCount;
+    }
+
+    if (packet.control.command != lastRemoteCommand) {
+      Serial.print("Handheld command: ");
+      Serial.println(packet.control.command);
+      lastRemoteCommand = packet.control.command;
+    }
+    if (!webActive) applyRemoteCommand(packet.control.command);
+  }
+
+  if (remoteActive && millis() - lastRemotePacketMs > REMOTE_TIMEOUT_MS) {
+    if (!webActive) stopRobot();
+    remoteActive = false;
+    lastRemoteCommand = 255;
+    Serial.println("Handheld signal lost; stopped");
+  }
+
+  if (webActive && millis() - lastWebCommandMs > WEB_TIMEOUT_MS) {
+    stopRobot();
+    webActive = false;
+  }
+
+  if (motorIsMoving && millis() - lastMoveCommandMs > MOTOR_TIMEOUT_MS) {
+    stopRobot();
+  }
+
+  server.handleClient();
+  delay(1);
+}

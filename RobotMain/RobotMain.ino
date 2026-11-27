@@ -25,6 +25,10 @@ const uint8_t RELAY_PIN = 22;
 // web page every 150 ms, so this only fires when commands really stop.
 const unsigned long MOTOR_TIMEOUT_MS = 500;
 const unsigned long DRIVE_TASK_PERIOD_MS = 10;
+// Every change between two directions reverses at least one motor. Coasting
+// this long first avoids the current spike of an instant reversal, which can
+// pull the 5 V rail down and reset the ESP.
+const unsigned long DIRECTION_CHANGE_PAUSE_MS = 100;
 
 WebServer server(80);
 bool remoteActive = false;
@@ -104,6 +108,7 @@ void writeMotors(uint8_t command) {
 
 void driveTask(void *) {
   uint8_t current = 0;
+  unsigned long stoppedAtMs = 0;
   for (;;) {
     portENTER_CRITICAL(&driveLock);
     uint8_t command = requestedCommand;
@@ -114,9 +119,18 @@ void driveTask(void *) {
       if (current != 0) safetyStopCount = safetyStopCount + 1;
       command = 0;
     }
+    unsigned long now = millis();
     if (command != current) {
-      writeMotors(command);
-      current = command;
+      if (current != 0) {
+        // Stopping, or changing direction: stop first. A new direction is
+        // applied on a later tick, once the pause has passed.
+        writeMotors(0);
+        current = 0;
+        stoppedAtMs = now;
+      } else if (now - stoppedAtMs >= DIRECTION_CHANGE_PAUSE_MS) {
+        writeMotors(command);
+        current = command;
+      }
     }
     vTaskDelay(pdMS_TO_TICKS(DRIVE_TASK_PERIOD_MS));
   }

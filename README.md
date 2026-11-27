@@ -41,7 +41,7 @@ Directions: 0 = stop, 1 = forward, 2 = backward, 3 = left, 4 = right. Only one d
 | Web control | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive. **Space** or **STOP** stops. Separate buttons turn the relay on and off. |
 | Gamepad receiver | Listens for ESP-NOW messages on the same channel and ignores anything with the wrong ID byte, version or length |
 | Who's in control | **The web page wins.** While web commands are arriving, the gamepad's movement commands are ignored. The gamepad's relay button still works. |
-| Motor control | TB6612FNG motor driver. Full speed only, no speed control. To stop, it switches the motors off and lets the wheels coast. |
+| Motor control | TB6612FNG motor driver. Full speed only, no speed control. To stop, it switches the motors off and lets the wheels coast. Every change of direction first coasts for 100 ms (`DIRECTION_CHANGE_PAUSE_MS`), so the motors never reverse instantly. |
 
 #### Safety stops
 
@@ -195,6 +195,7 @@ Close the serial monitor before uploading, because both need the same port.
 
 - The safety stops ran in `loop()`, so the car could keep driving for up to 5 s while the web server waited on a slow client. A separate task now owns the motor pins and stops them 500 ms after the last drive command.
 - A "forward" request arriving after a newer "stop" could restart the car. Web requests now carry a page id and a counter, and older ones are ignored.
+- The web page could reverse the motors instantly (hold W, press S), causing a current spike that can reset E1. The drive task now coasts for 100 ms before any change of direction, whatever the input.
 
 - The web page's 4.7 KB HTML was copied onto the stack on every page load, which could crash the car. It is now `static`, so it stays in flash.
 - The relay could toggle by itself when the car rebooted while the gamepad stayed on. The car now takes the gamepad's current press count when it first hears it.

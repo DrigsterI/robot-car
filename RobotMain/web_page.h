@@ -62,6 +62,7 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
     .pill.ok { background: #14532d; color: #bbf7d0; }
     .pill.bad { background: #7f1d1d; color: #fecaca; }
     .pill.on { background: #166534; color: #dcfce7; }
+    .pill.warn { background: #78350f; color: #fde68a; }
     body.offline .pad, body.offline .relay { opacity: 0.4; }
   </style>
 </head>
@@ -75,6 +76,7 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
       <span id="st-motors" class="pill">Motors: &ndash;</span>
       <span id="st-gamepad" class="pill">Gamepad: &ndash;</span>
       <span id="st-relay" class="pill">Relay: &ndash;</span>
+      <span id="st-battery" class="pill">Battery: &ndash;</span>
     </div>
     <div class="pad">
       <div class="empty"></div>
@@ -174,6 +176,12 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
         el('st-gamepad').textContent = 'Gamepad: ' + (s.gamepad ? 'connected' : 'none');
         el('st-relay').textContent = 'Relay: ' + (s.relay ? 'ON' : 'OFF');
         el('st-relay').classList.toggle('on', s.relay);
+        const battery = el('st-battery');
+        battery.textContent = s.batteryState === 'none'
+          ? 'Battery: none'
+          : 'Battery: ' + s.battery.toFixed(2) + ' V' +
+            (s.batteryState === 'ok' ? '' : ' (' + s.batteryState.toUpperCase() + ')');
+        battery.className = 'pill' + ({ ok: ' ok', low: ' warn', empty: ' bad' }[s.batteryState] || '');
       } catch (error) {
         // Timed out or failed; the connection check below handles it.
       }

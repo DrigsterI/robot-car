@@ -51,7 +51,7 @@ Directions: 0 = stop, 1 = forward, 2 = backward, 3 = left, 4 = right. Only one d
 At boot the car waits up to 1.5 s for a serial monitor to connect, so the startup messages can be seen. Without USB, startup is just 1.5 s slower. After that it prints events (gamepad connected/lost, commands, relay, safety stops, rejected senders) and a status line every 2 s:
 
 ```
-STATUS control=gamepad motors=stop relay=off gamepad=connected safetyStops=0 rejected=0 uptime=6s
+STATUS control=gamepad motors=stop relay=off gamepad=connected battery=7.42V(ok) safetyStops=0 rejected=0 uptime=6s
 ```
 
 | Field | Meaning |
@@ -61,7 +61,21 @@ STATUS control=gamepad motors=stop relay=off gamepad=connected safetyStops=0 rej
 | `relay` | `on` / `off` |
 | `gamepad` | `connected` if packets from G1 arrived in the last 450 ms |
 | `safetyStops` | How often the drive task stopped the motors because commands stopped arriving |
+| `battery` | Battery voltage and state: `none`, `ok`, `low` or `empty` (see Battery monitoring) |
 | `rejected` | ESP-NOW packets dropped because they weren't from G1 |
+
+#### Battery monitoring
+
+A voltage divider feeds the 2S pack's voltage to GPIO0 (10 kΩ from battery + to GPIO0, 3.3 kΩ from GPIO0 to GND, so 8.4 V becomes 2.08 V). The car samples it every 100 ms and smooths the result.
+
+| State | Condition | Effect |
+|---|---|---|
+| `none` | Below 3.0 V, or never seen above 6.6 V | No battery, for example on USB only. **No cutoff**, so an unconnected or floating pin can't disable the motors. |
+| `ok` | Seen at ≥ 6.6 V for 2 s | Battery present, cutoff armed |
+| `low` | Below 6.8 V (3.4 V per cell); clears above 6.9 V | Warning: the LED flickers off once a second, and the web page shows the battery in amber |
+| `empty` | Below 6.4 V (3.2 V per cell) **for 3 s straight** | **Motors disabled until restart.** The LED blinks red. The 3 s keep a short dip, when the motors start, from triggering it. |
+
+Charge the cells and restart the car to clear `empty`. If the shown voltage differs from a multimeter, set `BATTERY_CALIBRATION` in `RobotMain` to *multimeter ÷ shown*.
 
 #### Safety stops
 
@@ -102,6 +116,8 @@ Both boards use their built-in RGB LED (GPIO8) at low brightness (`LED_LEVEL`).
 | 🔵 Blue | Web page in control |
 | 🟣 Magenta, 1 s | Safety stop: drive commands stopped arriving |
 | 🔴 Red | Error: radio or drive task failed to start (motors disabled if it's the drive task) |
+| 🔴 Blinking red | Battery empty: motors disabled until restart |
+| Any color, flickering off once a second | Battery low |
 
 | Gamepad (G1) | Meaning |
 |---|---|
@@ -139,6 +155,7 @@ An acknowledgement only means the car's radio received the packet. It doesn't co
 | GPIO20 | TB6612FNG **BIN1** | Left motor (BO1/BO2) |
 | GPIO21 | TB6612FNG **BIN2** | Left motor |
 | GPIO22 | Relay module **IN** | *Not connected yet.* Relay switches on when the pin is LOW |
+| GPIO0 | Battery divider midpoint (10 kΩ to battery +, 3.3 kΩ to GND) | Battery voltage ÷ 4.03 |
 | GPIO8 | Built-in RGB LED | Status LED |
 | 3V3 | TB6612FNG **VCC**, **PWMA**, **PWMB**, **STBY** | PWMA/PWMB tied high means motors always run at full speed |
 | 5V | Buck converter 5 V output | Powers E1 |
@@ -161,10 +178,14 @@ An acknowledgement only means the car's radio received the packet. It doesn't co
 
 ```
 2S 18650 (6.0–8.4 V) ──► Buck DM0019X6 (5 V out) ──┬──► E1 5V pin
-                                                    ├──► TB6612FNG VM (motors)
-                                                    └──► Relay module VCC (not connected yet)
+        │                                           ├──► TB6612FNG VM (motors)
+        │                                           └──► Relay module VCC (not connected yet)
+        └── 10 kΩ ──┬── E1 GPIO0 (battery voltage)
+                    └── 3.3 kΩ ── GND
 Battery − ─── Buck GND ─── E1 GND ─── TB6612FNG GND
 ```
+
+The divider draws about 0.6 mA from the battery all the time, even with the car idle. A power switch on the battery output stops that.
 
 - **Tune the buck converter before connecting anything.** Adjust it to 5.0 V with a multimeter first. If it's set too high, it can destroy the ESP32.
 - **Never power E1 from USB-C and the 5 V pin at the same time** unless the board has a protection diode. Disconnect the battery while flashing, or check the board's schematic first.

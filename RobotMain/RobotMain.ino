@@ -54,6 +54,83 @@ bool driveTaskFailed = false;
 unsigned long lastSafetyStopMs = 0;
 const unsigned long SAFETY_STOP_LED_MS = 1000;
 
+// ---- Battery ----------------------------------------------------------------
+// 2S pack through a divider: battery + -> 10 k -> GPIO0 -> 3.3 k -> GND.
+const uint8_t BATTERY_PIN = 0;
+const float BATTERY_DIVIDER = (10000.0f + 3300.0f) / 3300.0f;  // 8.4 V -> 2.08 V
+// Set to (multimeter voltage / shown voltage) if the reading is off.
+const float BATTERY_CALIBRATION = 1.000f;
+const float BATTERY_ABSENT_V = 3.0f;   // Below: no battery (e.g. USB only).
+const float BATTERY_PRESENT_V = 6.6f;  // Seen this long enough: battery present, cutoff armed.
+const float BATTERY_LOW_V = 6.8f;      // 3.4 V per cell: warning.
+const float BATTERY_OK_V = 6.9f;       // Back above this: warning cleared (hysteresis).
+const float BATTERY_EMPTY_V = 6.4f;    // 3.2 V per cell: motors off until restart.
+const unsigned long BATTERY_SAMPLE_MS = 100;
+const unsigned long BATTERY_ARM_MS = 2000;
+const unsigned long BATTERY_EMPTY_MS = 3000;  // Ignore short dips when the motors start.
+
+enum BatteryState : uint8_t { BATTERY_NONE, BATTERY_OK, BATTERY_LOW, BATTERY_EMPTY };
+BatteryState batteryState = BATTERY_NONE;
+float batteryVolts = 0;
+volatile bool batteryEmpty = false;  // Read by driveTask: keeps the motors off.
+
+const char *batteryStateName() {
+  switch (batteryState) {
+    case BATTERY_OK: return "ok";
+    case BATTERY_LOW: return "low";
+    case BATTERY_EMPTY: return "empty";
+    default: return "none";
+  }
+}
+
+void setBatteryState(BatteryState next) {
+  if (next == batteryState) return;
+  batteryState = next;
+  batteryEmpty = next == BATTERY_EMPTY;
+  Serial.printf("Battery %s (%.2f V)%s\n", batteryStateName(), batteryVolts,
+                next == BATTERY_EMPTY ? ": motors disabled until restart" : "");
+}
+
+void updateBattery() {
+  static unsigned long lastSampleMs = 0;
+  static unsigned long presentSinceMs = 0;
+  static unsigned long emptySinceMs = 0;
+  unsigned long now = millis();
+  if (now - lastSampleMs < BATTERY_SAMPLE_MS) return;
+  lastSampleMs = now;
+
+  uint32_t millivolts = 0;
+  for (int i = 0; i < 8; i++) millivolts += analogReadMilliVolts(BATTERY_PIN);
+  float volts = millivolts / 8 / 1000.0f * BATTERY_DIVIDER * BATTERY_CALIBRATION;
+  // Smooth out noise and the dips when the motors switch.
+  batteryVolts = batteryVolts == 0 ? volts : batteryVolts * 0.8f + volts * 0.2f;
+
+  if (batteryState == BATTERY_EMPTY) return;  // Latched until restart.
+
+  if (batteryVolts < BATTERY_ABSENT_V) {  // Battery unplugged, e.g. running on USB.
+    presentSinceMs = emptySinceMs = 0;
+    setBatteryState(BATTERY_NONE);
+    return;
+  }
+  if (batteryState == BATTERY_NONE) {
+    // Only arm the cutoff once a real battery was seen, so a floating or
+    // half-connected pin can't disable the motors.
+    if (batteryVolts < BATTERY_PRESENT_V) presentSinceMs = 0;
+    else if (presentSinceMs == 0) presentSinceMs = now;
+    else if (now - presentSinceMs >= BATTERY_ARM_MS) setBatteryState(BATTERY_OK);
+    return;
+  }
+
+  if (batteryVolts >= BATTERY_EMPTY_V) emptySinceMs = 0;
+  else if (emptySinceMs == 0) emptySinceMs = now;
+  else if (now - emptySinceMs >= BATTERY_EMPTY_MS) {
+    setBatteryState(BATTERY_EMPTY);
+    return;
+  }
+  if (batteryVolts < BATTERY_LOW_V) setBatteryState(BATTERY_LOW);
+  else if (batteryVolts > BATTERY_OK_V) setBatteryState(BATTERY_OK);
+}
+
 // ---- Status LED -------------------------------------------------------------
 // Built-in addressable RGB LED (GPIO8 on ESP32-C6 boards). Each write takes a
 // moment, so only write when the color changes.
@@ -69,14 +146,23 @@ void setLed(uint8_t red, uint8_t green, uint8_t blue) {
 
 // Red = error, magenta = safety stop (1 s), blue = web control,
 // green = gamepad connected, yellow = waiting for a controller.
+// Blinking red = battery empty, flickering off once a second = battery low.
 void updateStatusLed() {
   unsigned long now = millis();
-  if (radioFailed || driveTaskFailed) setLed(LED_LEVEL, 0, 0);
-  else if (lastSafetyStopMs != 0 && now - lastSafetyStopMs < SAFETY_STOP_LED_MS)
-    setLed(LED_LEVEL, 0, LED_LEVEL);
-  else if (webActive) setLed(0, 0, LED_LEVEL);
-  else if (remoteActive) setLed(0, LED_LEVEL, 0);
-  else setLed(LED_LEVEL, LED_LEVEL * 2 / 3, 0);
+  uint8_t r, g, b;
+  if (batteryState == BATTERY_EMPTY) {
+    bool on = (now / 250) % 2 == 0;
+    r = on ? LED_LEVEL : 0; g = 0; b = 0;
+  }
+  else if (radioFailed || driveTaskFailed) { r = LED_LEVEL; g = 0; b = 0; }
+  else if (lastSafetyStopMs != 0 && now - lastSafetyStopMs < SAFETY_STOP_LED_MS) {
+    r = LED_LEVEL; g = 0; b = LED_LEVEL;
+  }
+  else if (webActive) { r = 0; g = 0; b = LED_LEVEL; }
+  else if (remoteActive) { r = 0; g = LED_LEVEL; b = 0; }
+  else { r = LED_LEVEL; g = LED_LEVEL * 2 / 3; b = 0; }
+  if (batteryState == BATTERY_LOW && now % 1000 < 200) r = g = b = 0;
+  setLed(r, g, b);
 }
 
 struct RemotePacket {
@@ -156,6 +242,7 @@ void driveTask(void *) {
     unsigned long requestedAt = requestedAtMs;
     portEXIT_CRITICAL(&driveLock);
 
+    if (batteryEmpty) command = CMD_STOP;  // Protect the cells.
     if (command != CMD_STOP && millis() - requestedAt > MOTOR_TIMEOUT_MS) {
       if (current != CMD_STOP) safetyStopCount = safetyStopCount + 1;
       command = CMD_STOP;
@@ -243,20 +330,24 @@ void printStatus() {
   static unsigned long lastStatusMs = 0;
   if (millis() - lastStatusMs < STATUS_INTERVAL_MS) return;
   lastStatusMs = millis();
-  Serial.printf("STATUS control=%s motors=%s relay=%s gamepad=%s safetyStops=%lu rejected=%lu uptime=%lus\n",
+  Serial.printf("STATUS control=%s motors=%s relay=%s gamepad=%s battery=%.2fV(%s) "
+                "safetyStops=%lu rejected=%lu uptime=%lus\n",
                 controlSource(), commandName(appliedCommand), relayIsOn ? "on" : "off",
-                remoteActive ? "connected" : "none", (unsigned long)safetyStopCount,
+                remoteActive ? "connected" : "none", batteryVolts, batteryStateName(),
+                (unsigned long)safetyStopCount,
                 (unsigned long)rejectedPacketCount, millis() / 1000);
 }
 
 // JSON for the web page's status bar. Same fields as the serial status line.
 void handleStatus() {
-  char json[220];
+  char json[300];
   snprintf(json, sizeof(json),
            "{\"control\":\"%s\",\"motors\":\"%s\",\"relay\":%s,\"gamepad\":%s,"
+           "\"battery\":%.2f,\"batteryState\":\"%s\","
            "\"safetyStops\":%lu,\"rejected\":%lu,\"uptime\":%lu}",
            controlSource(), commandName(appliedCommand), relayIsOn ? "true" : "false",
-           remoteActive ? "true" : "false", (unsigned long)safetyStopCount,
+           remoteActive ? "true" : "false", batteryVolts, batteryStateName(),
+           (unsigned long)safetyStopCount,
            (unsigned long)rejectedPacketCount, millis() / 1000);
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
@@ -390,6 +481,7 @@ void loop() {
     lastRejectedLogMs = millis();
   }
 
+  updateBattery();
   updateStatusLed();
   printStatus();
   server.handleClient();

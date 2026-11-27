@@ -133,7 +133,7 @@ The gamepad's LED can't show whether the car actually receives it: ESP-NOW broad
 | Battery | 2 × 18650 Li-ion **in series (2S)**: 6.0–8.4 V, 7.4 V nominal |
 | DC-DC converter | LAOMAO DM0019X6 step-down (buck), set to **5 V** output |
 | Motor driver | TB6612FNG module (board marked TB408A2) |
-| Boards | E1 (ESP32-C6, runs `RobotMain`). E2 (ESP32-C6) is not connected yet. |
+| Boards | E1 (ESP32-C6, runs `RobotMain`, MAC `20:6e:f1:08:a2:a8`). E2 (ESP32-C6) is not connected yet. G1, the gamepad, has MAC `20:6e:f1:09:b1:b4`. |
 
 ```
 2S 18650 (6.0–8.4 V) ──► Buck DM0019X6 (5 V out) ──┬──► E1 5V pin
@@ -188,7 +188,7 @@ arduino-cli upload  --fqbn $FQBN -p /dev/ttyACM0 RobotMain
 arduino-cli monitor -p /dev/ttyACM0 -c baudrate=115200
 ```
 
-Repeat for `HandheldGamepad`. Run `arduino-cli board list` to find the port. On Arch-based Linux, add your user to the `uucp` group for serial port access.
+Repeat for `HandheldGamepad`. Run `arduino-cli board list` to find the port. **With both boards plugged in, check which one is on which port before uploading.** Both show up as "ESP32 Family Device". The upload output prints the board's `BASE MAC`, or run `esptool --port /dev/ttyACM1 read-mac` (in `~/.arduino15/packages/esp32/tools/esptool_py/*/`) and compare it with the MAC addresses under Power (car). On Arch-based Linux, add your user to the `uucp` group for serial port access.
 
 ### In VSCodium
 

@@ -29,6 +29,10 @@ const int CENTER_SAMPLES = 20;
 const int CENTER_MAX_NOISE = 100;       // Max - min of the samples; at rest ~20-45.
 const int CENTER_EDGE_MARGIN_PERCENT = 30;  // Center must be >30 % away from both ends.
 const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
+// If ESP-NOW won't start, retry a few times, then restart the board.
+const int RADIO_START_ATTEMPTS = 3;
+const unsigned long RADIO_RETRY_DELAY_MS = 500;
+const unsigned long RADIO_FAILED_RESTART_MS = 5000;  // Red LED this long, then restart.
 const unsigned long SAMPLE_INTERVAL_MS = 10;
 const uint8_t REQUIRED_SAMPLES = 4; // About 40 ms of the same direction.
 const unsigned long SEND_INTERVAL_MS = 30;
@@ -206,6 +210,33 @@ bool tryCalibrateCenter() {
   return true;
 }
 
+unsigned long radioFailedAtMs = 0;
+
+// Starts ESP-NOW and adds the broadcast peer. Returns false on any failure.
+// Build with -DSIMULATE_RADIO_FAILURE to test the failure handling.
+bool startRadio() {
+#ifdef SIMULATE_RADIO_FAILURE
+  return false;
+#endif
+  esp_err_t result = esp_now_init();
+  if (result != ESP_OK) {
+    Serial.printf("ESP-NOW init failed: %s\n", esp_err_to_name(result));
+    return false;
+  }
+  esp_now_register_send_cb(onRadioSent);
+
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, BROADCAST_ADDRESS, 6);
+  peer.channel = RADIO_CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  result = esp_now_add_peer(&peer);
+  if (result != ESP_OK) {
+    Serial.printf("ESP-NOW peer failed: %s\n", esp_err_to_name(result));
+    return false;
+  }
+  return true;
+}
+
 void setup() {
   Serial.begin(115200);
   // Give a serial monitor a moment to connect so the boot messages are seen.
@@ -224,23 +255,23 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setChannel(RADIO_CHANNEL);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  if (esp_now_init() != ESP_OK) {
-    Serial.println("ESP-NOW start failed");
-    return;
-  }
-  esp_now_register_send_cb(onRadioSent);
 
-  esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, BROADCAST_ADDRESS, 6);
-  peer.channel = RADIO_CHANNEL;
-  peer.ifidx = WIFI_IF_STA;
-  if (esp_now_add_peer(&peer) != ESP_OK) {
-    Serial.println("ESP-NOW peer failed");
+  for (int attempt = 1; attempt <= RADIO_START_ATTEMPTS && !radioReady; attempt++) {
+    radioReady = startRadio();
+    if (!radioReady) {
+      Serial.printf("Radio start failed (attempt %d of %d)\n", attempt, RADIO_START_ATTEMPTS);
+      esp_now_deinit();
+      delay(RADIO_RETRY_DELAY_MS);
+    }
+  }
+  if (!radioReady) {
+    // loop() shows red and restarts the board after RADIO_FAILED_RESTART_MS.
+    radioFailedAtMs = millis();
+    Serial.printf("Radio failed; restarting in %lu s\n", RADIO_FAILED_RESTART_MS / 1000);
     return;
   }
 
   senderSession = esp_random();
-  radioReady = true;
   Serial.println("Handheld ready. Button toggles relay.");
 }
 
@@ -252,6 +283,11 @@ void loop() {
     updateJoystick();
   }
   updateStatusLed(now);
+  if (!radioReady && now - radioFailedAtMs >= RADIO_FAILED_RESTART_MS) {
+    Serial.println("Restarting to retry the radio");
+    Serial.flush();
+    ESP.restart();
+  }
   // If the send callback never arrives, do not stay silent forever.
   if (!sendReady && now - lastSendMs >= SEND_CALLBACK_TIMEOUT_MS) sendReady = true;
   if (!radioReady || !sendReady || now - lastSendMs < SEND_INTERVAL_MS) {

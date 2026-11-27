@@ -106,7 +106,7 @@ Both boards use their built-in RGB LED (GPIO8) at low brightness (`LED_LEVEL`).
 | 🟢 Green | Radio ready, stick centered |
 | 🩵 Cyan | Sending a drive command |
 | ⚪ White flash | Relay button pressed |
-| 🔴 Red | Radio failed to start |
+| 🔴 Red | Radio failed to start after 3 attempts. The gamepad restarts itself after 5 s and tries again. |
 
 The gamepad's LED can't show whether the car actually receives it: ESP-NOW broadcasts get no delivery confirmation. Check the car's LED (green) for that.
 

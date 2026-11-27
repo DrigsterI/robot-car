@@ -18,8 +18,8 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
   *Fix:* lock onto the first sender's MAC address (`info->src_addr`) until it times out, or pair with a fixed MAC address. **Done:** fixed MAC (`GAMEPAD_MAC`).
 - [x] 🟡 **The gamepad assumes its calibration worked.** If the stick is pushed during boot, the center is wrong and the car may drive as soon as the gamepad starts.
   *Fix:* don't compare against 2048. This stick rests at about X=2553, Y=2522, roughly 500 above the ideal center. Instead, check that the 20 calibration readings are steady (max − min below ~100), and repeat the calibration until they are. Optionally also reject a center outside a wide range such as 1500–3200. **Done:** requires steady readings in the middle 40 % of each axis; tested by holding the stick forward through a reset.
-- [ ] 🟡 **The gamepad gives no feedback when its radio fails to start.** If `esp_now_init()` or `add_peer` fails, `setup()` returns and the gamepad does nothing, with no sign of it except on the serial port.
-  *Fix:* retry, or call `ESP.restart()` after a delay, and show the error on the LED (see 2.3).
+- [x] 🟡 **The gamepad gives no feedback when its radio fails to start.** If `esp_now_init()` or `add_peer` fails, `setup()` returns and the gamepad does nothing, with no sign of it except on the serial port.
+  *Fix:* retry, or call `ESP.restart()` after a delay, and show the error on the LED (see 2.3). **Done:** 3 attempts, then red LED and a restart after 5 s. Test with `--build-property "compiler.cpp.extra_flags=-DSIMULATE_RADIO_FAILURE"`.
 - [ ] ⚪ **The relay pin briefly goes LOW at boot.** `pinMode(RELAY_PIN, OUTPUT)` drives the pin LOW (relay ON) for a moment before `relayOff()` runs. It only lasts microseconds, too short to pull in the relay, but the correct order is `digitalWrite(RELAY_PIN, HIGH)` **before** `pinMode(..., OUTPUT)`.
 
 ## 2. Improvements to current functionality

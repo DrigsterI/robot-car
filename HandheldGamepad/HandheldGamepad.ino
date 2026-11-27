@@ -9,8 +9,16 @@ const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BUTTON_PIN = 2;
 const uint8_t RADIO_CHANNEL = 6;  // Same as RobotMain.
 const uint8_t BROADCAST_ADDRESS[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-const int MOVE_THRESHOLD = 750;     // Stick must move well away from center.
-const int RELEASE_THRESHOLD = 400;  // Keep moving until stick comes near center.
+// Readings at the ends of each axis, measured with JoystickCalibration.
+// The center (measured at boot) is ~2600, not halfway, so the two sides of
+// an axis have very different travel. Thresholds are therefore a percentage
+// of the travel on the side the stick is pushed to.
+const int JOYSTICK_X_MIN = 0;
+const int JOYSTICK_X_MAX = 3740;
+const int JOYSTICK_Y_MIN = 0;
+const int JOYSTICK_Y_MAX = 3740;
+const int MOVE_PERCENT = 45;     // Start moving at 45 % of the travel.
+const int RELEASE_PERCENT = 25;  // Keep moving until the stick is back under 25 %.
 const unsigned long SAMPLE_INTERVAL_MS = 10;
 const uint8_t REQUIRED_SAMPLES = 4; // About 40 ms of the same direction.
 const unsigned long SEND_INTERVAL_MS = 30;
@@ -62,11 +70,22 @@ void readButton(unsigned long now) {
 }
 
 // 0=stop, 1=forward, 2=backward, 3=left, 4=right.
-uint8_t getCommand(int x, int y, int threshold) {
-  if (y < centerY - threshold) return 1;
-  if (y > centerY + threshold) return 2;
-  if (x < centerX - threshold) return 3;
-  if (x > centerX + threshold) return 4;
+// -100..100: how far the stick is pushed, as a percentage of the travel
+// between the center and the end on that side.
+int deflectionPercent(int value, int center, int low, int high) {
+  long percent;
+  if (value >= center) percent = (long)(value - center) * 100 / max(1, high - center);
+  else percent = -(long)(center - value) * 100 / max(1, center - low);
+  return constrain(percent, -100, 100);
+}
+
+uint8_t getCommand(int x, int y, int thresholdPercent) {
+  int dx = deflectionPercent(x, centerX, JOYSTICK_X_MIN, JOYSTICK_X_MAX);
+  int dy = deflectionPercent(y, centerY, JOYSTICK_Y_MIN, JOYSTICK_Y_MAX);
+  if (dy < -thresholdPercent) return 1;
+  if (dy > thresholdPercent) return 2;
+  if (dx < -thresholdPercent) return 3;
+  if (dx > thresholdPercent) return 4;
   return 0;
 }
 
@@ -83,9 +102,9 @@ void updateJoystick() {
   joystickY = median3(analogRead(JOYSTICK_Y_PIN), analogRead(JOYSTICK_Y_PIN),
                       analogRead(JOYSTICK_Y_PIN));
 
-  uint8_t reading = getCommand(joystickX, joystickY, MOVE_THRESHOLD);
+  uint8_t reading = getCommand(joystickX, joystickY, MOVE_PERCENT);
   if (stableCommand != 0 && reading == 0 &&
-      getCommand(joystickX, joystickY, RELEASE_THRESHOLD) == stableCommand) {
+      getCommand(joystickX, joystickY, RELEASE_PERCENT) == stableCommand) {
     reading = stableCommand;
   }
 

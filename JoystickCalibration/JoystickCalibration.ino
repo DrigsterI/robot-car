@@ -17,15 +17,15 @@ const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BOOT_BUTTON_PIN = 9;  // Built-in BOOT button on the ESP32-C6 board.
 
 // The values HandheldGamepad currently uses, for comparison.
-const int CURRENT_MOVE_THRESHOLD = 750;
-const int CURRENT_RELEASE_THRESHOLD = 400;
+const int CURRENT_MOVE_PERCENT = 45;
+const int CURRENT_RELEASE_PERCENT = 25;
 
 const int CENTER_SAMPLES = 200;        // Over about 1 s.
 const int DIRECTION_SAMPLES = 40;      // Over about 0.2 s.
 const int MAX_CENTER_NOISE = 150;      // Max - min while released; above = stick moved.
 const int MIN_DIRECTION_TRAVEL = 600;  // A push must move at least this far from center.
-const float MOVE_FRACTION = 0.45f;     // Of the shortest travel from center to an edge.
-const float RELEASE_FRACTION = 0.25f;
+const int SUGGESTED_MOVE_PERCENT = 45;     // Of the travel from center to the end.
+const int SUGGESTED_RELEASE_PERCENT = 25;
 const unsigned long RANGE_PRINT_MS = 1000;
 const unsigned long BUTTON_DEBOUNCE_MS = 25;
 
@@ -147,9 +147,10 @@ void printResults() {
   int shortest = min(min(travelLowX, travelHighX), min(travelLowY, travelHighY));
   int noise = max(noiseX, noiseY);
 
-  int move = shortest * MOVE_FRACTION;
-  int release = max((int)(shortest * RELEASE_FRACTION), noise * 3);
-  if (release >= move) release = move * 2 / 3;
+  // The release threshold must stay well above the noise at rest.
+  int noisePercent = (noise * 3 * 100 + shortest - 1) / shortest;
+  int release = max(SUGGESTED_RELEASE_PERCENT, noisePercent);
+  int move = max(SUGGESTED_MOVE_PERCENT, release + 15);
 
   Serial.println();
   Serial.println("================ RESULTS ================");
@@ -157,10 +158,11 @@ void printResults() {
                 centerX, centerY);
   Serial.printf("Noise at rest: X=%d Y=%d\n", noiseX, noiseY);
   Serial.printf("Range:         X=%d..%d  Y=%d..%d\n", minX, maxX, minY, maxY);
-  Serial.printf("Travel from center: X-%d X+%d  Y-%d Y+%d  (shortest: %d)\n",
-                travelLowX, travelHighX, travelLowY, travelHighY, shortest);
+  Serial.printf("Travel from center: X-%d X+%d  Y-%d Y+%d\n",
+                travelLowX, travelHighX, travelLowY, travelHighY);
   if (maxX >= 4090 || minX <= 5 || maxY >= 4090 || minY <= 5) {
-    Serial.println("Note: an axis reaches the ADC limit (0 or 4095); the stick's end is cut off.");
+    Serial.println("Note: an axis reaches the ADC limit (0 or 4095), so the last part of the");
+    Serial.println("stick's movement there reads the same. That's fine for driving.");
   }
 
   Serial.println();
@@ -184,15 +186,15 @@ void printResults() {
   }
 
   Serial.println();
-  Serial.printf("Current settings: MOVE_THRESHOLD=%d RELEASE_THRESHOLD=%d\n",
-                CURRENT_MOVE_THRESHOLD, CURRENT_RELEASE_THRESHOLD);
-  if (CURRENT_MOVE_THRESHOLD >= shortest) {
-    Serial.println("WARNING: the current MOVE_THRESHOLD is larger than the shortest travel,");
-    Serial.println("so one direction can never be triggered.");
-  }
+  Serial.printf("Current settings: MOVE_PERCENT=%d RELEASE_PERCENT=%d\n",
+                CURRENT_MOVE_PERCENT, CURRENT_RELEASE_PERCENT);
   Serial.println("Suggested for HandheldGamepad.ino:");
-  Serial.printf("  const int MOVE_THRESHOLD = %d;\n", move);
-  Serial.printf("  const int RELEASE_THRESHOLD = %d;\n", release);
+  Serial.printf("  const int JOYSTICK_X_MIN = %d;\n", minX);
+  Serial.printf("  const int JOYSTICK_X_MAX = %d;\n", maxX);
+  Serial.printf("  const int JOYSTICK_Y_MIN = %d;\n", minY);
+  Serial.printf("  const int JOYSTICK_Y_MAX = %d;\n", maxY);
+  Serial.printf("  const int MOVE_PERCENT = %d;\n", move);
+  Serial.printf("  const int RELEASE_PERCENT = %d;\n", release);
   Serial.println("=========================================");
   Serial.println();
   Serial.println("Press BOOT to calibrate again.");

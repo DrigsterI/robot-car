@@ -188,7 +188,7 @@ arduino-cli upload  --fqbn $FQBN -p /dev/ttyACM0 RobotMain
 arduino-cli monitor -p /dev/ttyACM0 -c baudrate=115200
 ```
 
-Repeat for `HandheldGamepad`. Run `arduino-cli board list` to find the port. **With both boards plugged in, check which one is on which port before uploading.** Both show up as "ESP32 Family Device". The upload output prints the board's `BASE MAC`, or run `esptool --port /dev/ttyACM1 read-mac` (in `~/.arduino15/packages/esp32/tools/esptool_py/*/`) and compare it with the MAC addresses under Power (car). On Arch-based Linux, add your user to the `uucp` group for serial port access.
+Repeat for `HandheldGamepad`. Run `arduino-cli board list` to find the port. **With both boards plugged in, check which one is on which port before uploading.** Both show up as "ESP32 Family Device". The upload output prints the board's `BASE MAC`, or run `esptool --port /dev/ttyACM1 read-mac` (in `~/.arduino15/packages/esp32/tools/esptool_py/*/`) and compare it with the MAC addresses under Power (car). `read-mac` can leave the board in flashing mode with its firmware stopped (the LED keeps its last color). Unplug and replug it, or upload again, afterwards. On Arch-based Linux, add your user to the `uucp` group for serial port access.
 
 ### In VSCodium
 

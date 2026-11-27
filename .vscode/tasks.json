@@ -10,14 +10,14 @@
     {
       "label": "Compile",
       "type": "shell",
-      "command": "arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc --warnings all ${input:sketch}",
+      "command": "arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc --libraries libraries --warnings all ${input:sketch}",
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": "$gcc"
     },
     {
       "label": "Upload",
       "type": "shell",
-      "command": "arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc --upload -p ${input:port} ${input:sketch}",
+      "command": "arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc --libraries libraries --upload -p ${input:port} ${input:sketch}",
       "problemMatcher": "$gcc"
     },
     {

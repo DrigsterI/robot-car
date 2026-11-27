@@ -14,6 +14,7 @@ robot-car/
   RobotMain/RobotMain.ino              # firmware for the car
   HandheldGamepad/HandheldGamepad.ino  # firmware for the controller
   JoystickCalibration/                 # one-off tool: measures the stick, suggests thresholds
+  libraries/RobotProtocol/             # shared by both sketches: channel, MACs, packet, commands
   .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
 ```
 
@@ -114,13 +115,13 @@ An acknowledgement only means the car's radio received the packet. It doesn't co
 
 ### Radio message format
 
-8 bytes. The two sketches must define `ControlPacket` exactly the same way.
+8 bytes, defined once in `libraries/RobotProtocol/RobotProtocol.h` together with the radio channel, both MAC addresses and the `Command` enum. Both sketches include it, so they can't drift apart. A `static_assert` stops the build if the packet size changes. When you change the layout, increase `PACKET_VERSION` and upload **both** boards.
 
 | Byte(s) | Field | Value |
 |---|---|---|
 | 0 | `magic` | ID byte, always `0xA5` |
 | 1 | `version` | `2` |
-| 2 | `command` | Direction, 0–4 |
+| 2 | `command` | `CMD_STOP` 0, `CMD_FORWARD` 1, `CMD_BACKWARD` 2, `CMD_LEFT` 3, `CMD_RIGHT` 4 |
 | 3 | `relayPressCount` | How many times the button has been pressed (wraps around at 255) |
 | 4–7 | `senderSession` | Random number picked each time the gamepad boots |
 
@@ -206,7 +207,7 @@ arduino-cli core install esp32:esp32
 
 FQBN=esp32:esp32:esp32c6:CDCOnBoot=cdc   # CDCOnBoot=cdc is needed for Serial output over the board's USB
 
-arduino-cli compile --fqbn $FQBN RobotMain
+arduino-cli compile --fqbn $FQBN --libraries libraries RobotMain
 arduino-cli upload  --fqbn $FQBN -p /dev/ttyACM0 RobotMain
 arduino-cli monitor -p /dev/ttyACM0 -c baudrate=115200
 ```
@@ -256,10 +257,10 @@ You don't need to copy the center: `HandheldGamepad` measures it at every boot.
 
 1. **The right motor is wired reversed.** `RIGHT_MOTOR_DIRECTION = -1` in `RobotMain` makes up for it. If you rewire a motor, flip its `*_MOTOR_DIRECTION` constant instead of changing the drive code.
 2. **The relay may click at power-on.** GPIO22 floats until `setup()` drives it HIGH, and the relay switches on when the pin is LOW. Add a pull-up resistor on IN if the click matters.
-3. **Weak authentication.** The car only accepts gamepad packets from G1's MAC address, but a MAC address can be faked, so this keeps out other gamepads, not a determined attacker. Anyone who knows the Wi-Fi password can use the web page. **To use a different gamepad**, put its MAC into `GAMEPAD_MAC`. **To use a different car board**, put its soft-AP MAC (printed at boot as "Car radio MAC") into the gamepad's `CAR_MAC`. The car logs the MAC of any rejected sender, or you can read it with `udevadm info -q property -n /dev/ttyACM0 | grep ID_SERIAL_SHORT`.
+3. **Weak authentication.** The car only accepts gamepad packets from G1's MAC address, but a MAC address can be faked, so this keeps out other gamepads, not a determined attacker. Anyone who knows the Wi-Fi password can use the web page. **To use a different gamepad**, put its MAC into `GAMEPAD_MAC` in `RobotProtocol.h`. **To use a different car board**, put its soft-AP MAC (printed at boot as "Car radio MAC") into `CAR_MAC` in `RobotProtocol.h`. The car logs the MAC of any rejected sender, or you can read it with `udevadm info -q property -n /dev/ttyACM0 | grep ID_SERIAL_SHORT`.
 4. **Full speed only.** PWMA/PWMB are tied to 3V3. Connect them to GPIOs and use `analogWrite`/LEDC to get speed control.
-5. **The channel is fixed.** Both sketches use `RADIO_CHANNEL = 6`. Change it in both places, or the car won't hear the gamepad.
-6. **The message format is defined twice.** `ControlPacket` is copied in both sketches. If you change it in one, change it in the other and increase `version` in both.
+5. **Shared settings need both boards uploaded.** `RADIO_CHANNEL`, the MAC addresses and the packet format live in `RobotProtocol.h`. After changing any of them, upload **both** `RobotMain` and `HandheldGamepad`, or they won't understand each other.
+6. **Builds need `--libraries libraries`.** Without it, `arduino-cli` can't find `RobotProtocol.h`. The VSCodium tasks already pass it.
 7. **Joystick direction depends on how it's mounted.** Stick up (Y below center) means forward. If yours is mounted rotated, swap the comparisons in `getCommand()`.
 8. **Let go of the stick at power-on.** If it's pushed, the gamepad waits (yellow LED) until it's released. A stick held only slightly off center, within the middle 40 %, can still be accepted as the center and would make that direction a bit more sensitive.
 9. **The relay button is on the stick.** Pressing the stick down to toggle the relay can tilt it a little. The 45 % threshold and the 40 ms direction filter should keep this from moving the car, but a hard, sideways press could cause a short movement command.

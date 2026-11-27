@@ -1,6 +1,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <RobotProtocol.h>  // Shared with RobotMain: channel, MACs, packet.
 
 // VRX=GPIO0, VRY=GPIO1. Joystick power must be 3V3, never 5V: on 5V the stick
 // outputs more than the ESP32's pins can take.
@@ -10,11 +11,8 @@
 const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BUTTON_PIN = 10;
-const uint8_t RADIO_CHANNEL = 6;  // Same as RobotMain.
-// The car's radio address: E1's soft-AP MAC (its base MAC + 1), printed by
-// the car at boot. Packets go directly to it, so the car's radio confirms
-// each one and the send callback tells us whether the car is receiving.
-const uint8_t CAR_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa9};
+// Packets go directly to CAR_MAC (RobotProtocol.h), so the car's radio
+// confirms each one and the send callback tells us whether the car is receiving.
 // The link counts as lost if no packet was confirmed for this long
 // (one is sent every 30 ms).
 const unsigned long LINK_TIMEOUT_MS = 300;
@@ -46,14 +44,6 @@ const unsigned long SEND_INTERVAL_MS = 30;
 const unsigned long BUTTON_DEBOUNCE_MS = 25;
 const unsigned long SEND_CALLBACK_TIMEOUT_MS = 100;  // Resend if no send callback.
 
-struct ControlPacket {
-  uint8_t magic;
-  uint8_t version;
-  uint8_t command;
-  uint8_t relayPressCount;
-  uint32_t senderSession;
-};
-
 bool radioReady = false;
 volatile bool sendReady = true;
 volatile unsigned long lastDeliveredMs = 0;  // Last packet the car confirmed.
@@ -70,8 +60,8 @@ unsigned long lastRelayPressMs = 0;
 const unsigned long RELAY_FLASH_MS = 150;
 
 uint8_t lastCommand = 255;
-uint8_t stableCommand = 0;
-uint8_t candidateCommand = 0;
+uint8_t stableCommand = CMD_STOP;
+uint8_t candidateCommand = CMD_STOP;
 uint8_t candidateSamples = 0;
 unsigned long lastSampleMs = 0;
 int joystickX = 2048;
@@ -109,7 +99,7 @@ void updateStatusLed(unsigned long now) {
     bool on = (now / NO_LINK_BLINK_MS) % 2 == 0;
     setLed(on ? LED_LEVEL : 0, on ? LED_LEVEL * 2 / 3 : 0, 0);
   }
-  else if (stableCommand != 0) setLed(0, LED_LEVEL, LED_LEVEL);
+  else if (stableCommand != CMD_STOP) setLed(0, LED_LEVEL, LED_LEVEL);
   else setLed(0, LED_LEVEL, 0);
 }
 
@@ -134,7 +124,6 @@ void readButton(unsigned long now) {
   lastButtonReading = reading;
 }
 
-// 0=stop, 1=forward, 2=backward, 3=left, 4=right.
 // -100..100: how far the stick is pushed, as a percentage of the travel
 // between the center and the end on that side.
 int deflectionPercent(int value, int center, int low, int high) {
@@ -144,14 +133,15 @@ int deflectionPercent(int value, int center, int low, int high) {
   return constrain(percent, -100, 100);
 }
 
+// Returns a Command (RobotProtocol.h) for the stick position.
 uint8_t getCommand(int x, int y, int thresholdPercent) {
   int dx = deflectionPercent(x, centerX, JOYSTICK_X_MIN, JOYSTICK_X_MAX);
   int dy = deflectionPercent(y, centerY, JOYSTICK_Y_MIN, JOYSTICK_Y_MAX);
-  if (dy < -thresholdPercent) return 1;
-  if (dy > thresholdPercent) return 2;
-  if (dx < -thresholdPercent) return 3;
-  if (dx > thresholdPercent) return 4;
-  return 0;
+  if (dy < -thresholdPercent) return CMD_FORWARD;
+  if (dy > thresholdPercent) return CMD_BACKWARD;
+  if (dx < -thresholdPercent) return CMD_LEFT;
+  if (dx > thresholdPercent) return CMD_RIGHT;
+  return CMD_STOP;
 }
 
 int median3(int a, int b, int c) {
@@ -168,18 +158,18 @@ void updateJoystick() {
                       analogRead(JOYSTICK_Y_PIN));
 
   uint8_t reading = getCommand(joystickX, joystickY, MOVE_PERCENT);
-  if (stableCommand != 0 && reading == 0 &&
+  if (stableCommand != CMD_STOP && reading == CMD_STOP &&
       getCommand(joystickX, joystickY, RELEASE_PERCENT) == stableCommand) {
     reading = stableCommand;
   }
 
   if (reading == stableCommand) {
     candidateSamples = 0;
-  } else if (reading == 0) {
-    stableCommand = 0;  // Stop immediately when stick returns to center.
+  } else if (reading == CMD_STOP) {
+    stableCommand = CMD_STOP;  // Stop immediately when stick returns to center.
     candidateSamples = 0;
   } else {
-    stableCommand = 0;  // Stop before changing to another direction.
+    stableCommand = CMD_STOP;  // Stop before changing to another direction.
     if (reading == candidateCommand) candidateSamples++;
     else {
       candidateCommand = reading;
@@ -190,14 +180,6 @@ void updateJoystick() {
       candidateSamples = 0;
     }
   }
-}
-
-const char *commandName(uint8_t command) {
-  if (command == 1) return "FORWARD";
-  if (command == 2) return "BACKWARD";
-  if (command == 3) return "LEFT";
-  if (command == 4) return "RIGHT";
-  return "STOP";
 }
 
 bool insideMiddle(int value, int low, int high) {
@@ -320,7 +302,7 @@ void loop() {
   }
 
   uint8_t command = stableCommand;
-  ControlPacket packet = {0xA5, 2, command, relayPressCount, senderSession};
+  ControlPacket packet = {PACKET_MAGIC, PACKET_VERSION, command, relayPressCount, senderSession};
 
   sendReady = false;
   lastSendMs = now;

@@ -4,13 +4,12 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <RobotProtocol.h>  // Shared with HandheldGamepad: channel, MACs, packet.
 
 const char *WIFI_NAME = "Robot-Car";
 const char *WIFI_PASSWORD = "robotcar123";
-const uint8_t RADIO_CHANNEL = 6;  // Must match the handheld ESP.
-// Only packets from this gamepad (G1) are accepted. To use another gamepad,
-// put its MAC here: the car logs the MAC of every rejected sender.
-const uint8_t GAMEPAD_MAC[6] = {0x20, 0x6e, 0xf1, 0x09, 0xb1, 0xb4};
+// Only packets from GAMEPAD_MAC (RobotProtocol.h) are accepted. The car logs
+// the MAC of every rejected sender, to make a replacement gamepad easy to add.
 const unsigned long REJECTED_LOG_INTERVAL_MS = 5000;
 const unsigned long STATUS_INTERVAL_MS = 2000;
 const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
@@ -79,21 +78,13 @@ void updateStatusLed() {
   else setLed(LED_LEVEL, LED_LEVEL * 2 / 3, 0);
 }
 
-struct ControlPacket {
-  uint8_t magic;
-  uint8_t version;
-  uint8_t command;
-  uint8_t relayPressCount;
-  uint32_t senderSession;
-};
-
 struct RemotePacket {
   ControlPacket control;
   unsigned long receivedAtMs;
 };
 QueueHandle_t remoteQueue;
 
-// Sent by HandheldGamepad. 0=stop, 1=forward, 2=backward, 3=left, 4=right.
+// Sent by HandheldGamepad (ControlPacket in RobotProtocol.h).
 // Written by onRemotePacket (Wi-Fi task), logged by loop().
 volatile uint32_t rejectedPacketCount = 0;
 uint8_t lastRejectedMac[6] = {};
@@ -107,8 +98,7 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
   if (length != sizeof(ControlPacket)) return;
   RemotePacket packet;
   memcpy(&packet.control, data, sizeof(ControlPacket));
-  if (packet.control.magic != 0xA5 || packet.control.version != 2 ||
-      packet.control.command > 4) return;
+  if (!isValidPacket(packet.control)) return;
   packet.receivedAtMs = millis();
   xQueueOverwrite(remoteQueue, &packet);
 }
@@ -120,18 +110,11 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
 // blocked, e.g. for up to 5 s while the web server reads a request that
 // stalls halfway or sends a response to a client that stopped answering.
 portMUX_TYPE driveLock = portMUX_INITIALIZER_UNLOCKED;
-uint8_t requestedCommand = 0;  // 0=stop, 1=forward, 2=backward, 3=left, 4=right.
+uint8_t requestedCommand = CMD_STOP;
 unsigned long requestedAtMs = 0;
 volatile uint32_t safetyStopCount = 0;  // Incremented by driveTask, logged by loop.
-volatile uint8_t appliedCommand = 0;     // What the motors are doing now (driveTask).
+volatile uint8_t appliedCommand = CMD_STOP;  // What the motors are doing now (driveTask).
 
-const char *commandName(uint8_t command) {
-  if (command == 1) return "forward";
-  if (command == 2) return "backward";
-  if (command == 3) return "left";
-  if (command == 4) return "right";
-  return "stop";
-}
 
 void requestDrive(uint8_t command) {
   unsigned long now = millis();
@@ -142,7 +125,7 @@ void requestDrive(uint8_t command) {
 }
 
 void stopRobot() {
-  requestDrive(0);
+  requestDrive(CMD_STOP);
 }
 
 // TB6612FNG direction inputs: HIGH/LOW and LOW/HIGH spin opposite ways.
@@ -155,16 +138,16 @@ void setMotor(uint8_t pin1, uint8_t pin2, int8_t direction) {
 void writeMotors(uint8_t command) {
   int8_t right = 0;
   int8_t left = 0;
-  if (command == 1) { right = 1; left = 1; }         // forward
-  else if (command == 2) { right = -1; left = -1; }  // backward
-  else if (command == 3) { right = 1; left = -1; }   // turn left on the spot
-  else if (command == 4) { right = -1; left = 1; }   // turn right on the spot
+  if (command == CMD_FORWARD) { right = 1; left = 1; }
+  else if (command == CMD_BACKWARD) { right = -1; left = -1; }
+  else if (command == CMD_LEFT) { right = 1; left = -1; }   // turn on the spot
+  else if (command == CMD_RIGHT) { right = -1; left = 1; }  // turn on the spot
   setMotor(RIGHT_AIN1, RIGHT_AIN2, right * RIGHT_MOTOR_DIRECTION);
   setMotor(LEFT_BIN1, LEFT_BIN2, left * LEFT_MOTOR_DIRECTION);
 }
 
 void driveTask(void *) {
-  uint8_t current = 0;
+  uint8_t current = CMD_STOP;
   unsigned long stoppedAtMs = 0;
   for (;;) {
     portENTER_CRITICAL(&driveLock);
@@ -172,18 +155,18 @@ void driveTask(void *) {
     unsigned long requestedAt = requestedAtMs;
     portEXIT_CRITICAL(&driveLock);
 
-    if (command != 0 && millis() - requestedAt > MOTOR_TIMEOUT_MS) {
-      if (current != 0) safetyStopCount = safetyStopCount + 1;
-      command = 0;
+    if (command != CMD_STOP && millis() - requestedAt > MOTOR_TIMEOUT_MS) {
+      if (current != CMD_STOP) safetyStopCount = safetyStopCount + 1;
+      command = CMD_STOP;
     }
     unsigned long now = millis();
     if (command != current) {
-      if (current != 0) {
+      if (current != CMD_STOP) {
         // Stopping, or changing direction: stop first. A new direction is
         // applied on a later tick, once the pause has passed.
-        writeMotors(0);
-        current = 0;
-        appliedCommand = 0;
+        writeMotors(CMD_STOP);
+        current = CMD_STOP;
+        appliedCommand = CMD_STOP;
         stoppedAtMs = now;
       } else if (now - stoppedAtMs >= DIRECTION_CHANGE_PAUSE_MS) {
         writeMotors(command);
@@ -482,7 +465,7 @@ void setup() {
   pinMode(LEFT_BIN1, OUTPUT);
   pinMode(LEFT_BIN2, OUTPUT);
   pinMode(RELAY_PIN, OUTPUT);
-  writeMotors(0);
+  writeMotors(CMD_STOP);
   relayOff();
 
   // Priority 2: above loop() (1), below the Wi-Fi stack.
@@ -507,10 +490,10 @@ void setup() {
 
   server.on("/", handleRoot);
   server.on("/status", handleStatus);
-  server.on("/forward", []() { webMove(1); });
-  server.on("/backward", []() { webMove(2); });
-  server.on("/left", []() { webMove(3); });
-  server.on("/right", []() { webMove(4); });
+  server.on("/forward", []() { webMove(CMD_FORWARD); });
+  server.on("/backward", []() { webMove(CMD_BACKWARD); });
+  server.on("/left", []() { webMove(CMD_LEFT); });
+  server.on("/right", []() { webMove(CMD_RIGHT); });
   server.on("/stop", []() {
     if (isFreshWebRequest(lastDriveSeq)) {
       webActive = false;
@@ -528,7 +511,7 @@ void setup() {
   });
   server.begin();
 
-  // The gamepad sends to this address (its CAR_MAC must match).
+  // The gamepad sends to this address: CAR_MAC in RobotProtocol.h must match.
   Serial.printf("Car radio MAC (soft AP): %s\n", WiFi.softAPmacAddress().c_str());
   Serial.print("Open: http://");
   Serial.println(WiFi.softAPIP());

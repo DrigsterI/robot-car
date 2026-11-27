@@ -47,8 +47,8 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 ## 3. Cleanups
 
-- [ ] ⚪ **Replace the magic numbers** `0..4` for commands with an `enum class Command : uint8_t { Stop, Forward, Backward, Left, Right }` shared by both sketches. `commandName()` and the web routes can then use it.
-- [ ] ⚪ **One shared protocol header.** `ControlPacket`, the magic byte, the version, `RADIO_CHANNEL` and the command enum are copied in both sketches. Move them to a local library (for example `libraries/RobotProtocol/RobotProtocol.h`) and build with `arduino-cli compile --libraries libraries`. Add `static_assert(sizeof(ControlPacket) == 8)` so a change in size fails at compile time.
+- [x] ⚪ **Replace the magic numbers** `0..4` for commands with an `enum class Command : uint8_t { Stop, Forward, Backward, Left, Right }` shared by both sketches. `commandName()` and the web routes can then use it.
+- [x] ⚪ **One shared protocol header.** `ControlPacket`, the magic byte, the version, `RADIO_CHANNEL` and the command enum are copied in both sketches. Move them to a local library (for example `libraries/RobotProtocol/RobotProtocol.h`) and build with `arduino-cli compile --libraries libraries`. Add `static_assert(sizeof(ControlPacket) == 8)` so a change in size fails at compile time.
 - [x] ⚪ **Remove the redundant timeout.** `MOTOR_TIMEOUT_MS` is now the 500 ms timeout enforced by `driveTask()`.
 - [ ] ⚪ **Bundle the motor state.** Group the drive request state (`requestedCommand`, `requestedAtMs`, the lock) and the four pin constants into a small `Motor`/`Drive` struct so the driving code has one place to live. This also makes adding a second driver later easier.
 - [ ] ⚪ **Move the web page out of the `.ino`.** Put the HTML in a `web_page.h` (still `static const char[]`) so `RobotMain.ino` holds only logic.

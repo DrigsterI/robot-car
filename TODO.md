@@ -38,7 +38,7 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
   - start the motors gradually, which also reduces the current spike from instant reversal (section 1)
   - add a speed slider to the web page
 - [ ] 🟡 **Configurable stop mode.** Coasting (both inputs LOW) is used now. Braking (both HIGH) stops faster; make it an option.
-- [ ] 🟡 **Check the motor directions on the car.** Forward/backward showed the right motor reversed, which `RIGHT_MOTOR_DIRECTION = -1` now corrects, and turns now use the standard mapping. Still to check: W drives forward, and A/D turn left/right.
+- [x] 🟡 **Check the motor directions on the car.** The right motor is wired reversed and `RIGHT_MOTOR_DIRECTION = -1` corrects it. Verified on the car: W/S drive forward/backward and A/D turn left/right.
 
 ### 2.3 Feedback / telemetry
 - [ ] 🟡 **Status LED on both boards.** Most ESP32-C6 boards have a built-in RGB LED (`RGB_BUILTIN`, usually GPIO8; check yours). Examples:

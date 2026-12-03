@@ -1,0 +1,57 @@
+# Build log
+
+What was done on the hardware, what was measured, and what is still open.
+The design itself is in the README; this file records the state of the real car.
+
+---
+
+## 2026-12-03: second controller (E2) wired
+
+### Done
+
+**E2 and driver 2**
+- E2 5V → 5 V rail, E2 GND → GND rail.
+- E2 GPIO18 / 19 → driver 2 AIN1 / AIN2.
+- E2 GPIO20 → driver 2 **BIN2**, GPIO21 → driver 2 **BIN1**. This copies E1, which is wired the same way (20 → BIN2, 21 → BIN1). Both controllers must be wired identically, otherwise a wheel turns the other way after a takeover.
+- E2 3V3 → driver 2 VCC, PWMA, PWMB.
+- Driver 2 VM → 5 V rail, driver 2 GND → GND rail.
+- **Driver 2 outputs (AO1/AO2/BO1/BO2) are not connected to the motors yet**, on purpose: first check that only one driver is ever enabled.
+
+**Driver-select relay** (Keyes_SR1y module, SRD-05VDC-SL-C relay; control pins labelled `S`, `+`, `−`)
+- `S` → E2 GPIO22 (it had been moved to GND for a manual test and was put back).
+- `+` → 5 V, `−` → GND.
+- COM ← 5 V through 2 × 3.3 kΩ in series (breadboard rows 5 → 10 → 15, row 15 → COM).
+- The two outer terminals go to STBY of driver 1 and driver 2. **Which one is NC and which is NO is not verified yet.**
+- Each STBY has its own 10 kΩ to GND.
+
+**E1 ↔ E2 link**
+- E1 TX (GPIO16) → resistor → E2 RX (GPIO17); E2 TX (GPIO16) → resistor → E1 RX (GPIO17).
+- One resistor (1–3.3 kΩ) in series in each line. On these boards GPIO16/17 are labelled TX/RX and may also be connected to the on-board USB-UART chip (CH343, not verified). The resistor keeps two outputs from fighting if that is the case; at 115200 baud it doesn't affect the link.
+
+**Battery divider (E1)**
+- Breadboard rows: 10 kΩ between rows 40 and 45, 3.3 kΩ between rows 42 and 45.
+- Purple wire: row 40 → buck converter **IN+** (battery +, before the converter).
+- Orange wire: row 45 → E1 GPIO0. Brown wire: row 42 → GND.
+- Measured earlier: battery 8.03 V, divider output 1.96 V (calculated 1.99 V).
+
+**Power**
+- One battery pack: 2 × 18650 in series (2S). One buck converter for everything.
+- 5 V and GND distribution as in the README section "Power wiring".
+
+### Problems found and fixed
+
+- **Short circuit:** a battery wire touched the metal of the buck converter (small spark, some heat, no smoke). The buck converter was **replaced**. The new one is adjustable: its output must be set to 5.0 V before it is connected to anything.
+- **Wrong wire:** E1 GND was connected to E2 **5V**, which shorts 5 V to GND. Most likely this is why 0.5–12 Ω was measured between 5V and GND earlier. The wire was removed.
+
+### Open
+
+- [ ] Measure 5V ↔ GND on E1 again (unpowered, 200 Ω range) now that the wrong wire is gone. Expected: no short.
+- [ ] Check that the new buck converter outputs 5.0 V.
+- [ ] Read E2's MAC; put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`; upload E1, E2 and G1.
+- [ ] Relay on level: Keyes_SR1y documentation describes a module switched by a **HIGH** level; the firmware assumes LOW (`SELECT_RELAY_ON_LEVEL`). Check on the car (see README, "Checking the relay") and change the constant if needed. With the wrong level the logic is inverted: driver 2 is enabled while E1 drives.
+- [ ] Check which relay terminal is NC (driver 1) and which is NO (driver 2).
+- [ ] With power: exactly one STBY at about 3 V, the other at 0 V; they swap on takeover.
+- [ ] Check the UART link: `Link to E2 OK` / `Link to E1 OK` in the serial output.
+- [ ] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
+- [ ] Failover tests (README, "Testing the failover").
+- [ ] Battery reading: the web page showed about 6.6 V under load and about 7.8 V without load; the conditions weren't recorded. Compare with a multimeter at the same moment before changing `BATTERY_CALIBRATION`.

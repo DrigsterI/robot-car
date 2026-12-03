@@ -10,6 +10,8 @@ A two-wheeled robot car with **redundant control**: one joystick remote and **tw
 
 You can drive with the gamepad (ESP-NOW radio, no router needed), or from a phone/laptop on E1's own Wi-Fi network.
 
+**Build status:** E2, driver 2, the relay and the UART link are wired; E2 isn't flashed yet and the failover hasn't been tested. Details, measurements and open steps: [`BUILD_LOG.md`](BUILD_LOG.md).
+
 ```
 robot-car/
   RobotMain/RobotMain.ino              # firmware for both car controllers (E1 and E2)
@@ -205,15 +207,19 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 |---|---|---|---|
 | GPIO18 | Driver 1 **AIN1** | Driver 2 **AIN1** | Right motor |
 | GPIO19 | Driver 1 **AIN2** | Driver 2 **AIN2** | Right motor |
-| GPIO20 | Driver 1 **BIN1** | Driver 2 **BIN1** | Left motor |
-| GPIO21 | Driver 1 **BIN2** | Driver 2 **BIN2** | Left motor |
-| GPIO22 | – (unused) | **Relay module IN** | On level: `SELECT_RELAY_ON_LEVEL` (LOW assumed, **to be verified**) |
-| GPIO16 (TX) | E2 **GPIO17** | E1 **GPIO17** | UART link, crossed |
-| GPIO17 (RX) | E2 **GPIO16** | E1 **GPIO16** | |
+| GPIO20 | Driver 1 **BIN2** | Driver 2 **BIN2** | Left motor. Swapped compared with AIN; that's how E1 is wired, and E2 copies it |
+| GPIO21 | Driver 1 **BIN1** | Driver 2 **BIN1** | Left motor |
+| GPIO22 | – (leave unconnected) | **Relay module S** (IN) | On level: `SELECT_RELAY_ON_LEVEL` (LOW in the firmware; the Keyes_SR1y module is probably HIGH, **to be verified**) |
+| GPIO16 (label **TX**) | → resistor → E2 **RX** | → resistor → E1 **RX** | UART link, crossed. 1–3.3 kΩ in series in each line |
+| GPIO17 (label **RX**) | ← E2 **TX** | ← E1 **TX** | |
 | GPIO0 | Battery divider | – | Battery voltage ÷ 4.03 |
 | GPIO8 | Built-in RGB LED | Built-in RGB LED | Status LED |
 | 3V3 | Driver 1 **VCC**, **PWMA**, **PWMB** | Driver 2 **VCC**, **PWMA**, **PWMB** | Each driver from its own controller |
 | 5V / GND | Buck 5 V / GND | Buck 5 V / GND | **All grounds common** |
+
+**Both controllers must be wired identically** (GPIO18–21 to the same driver inputs). Otherwise a wheel turns the other way after a takeover.
+
+The UART series resistors: GPIO16/17 are the board's UART0 pins and may also be connected to the on-board USB-UART chip (CH343, not verified). A resistor in each line stops two outputs from fighting; at 115200 baud it doesn't affect the link.
 
 ### Motor drivers and relay
 
@@ -221,9 +227,9 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 |---|---|
 | Driver 1 and driver 2 **VM** → buck 5 V | |
 | **AO1/AO2 → right motor, BO1/BO2 → left motor**, on *both* drivers, in parallel | Same polarity on both: driver 1 AO1 and driver 2 AO1 go to the same motor wire |
-| Relay module **VCC → 5 V**, **GND → GND**, **IN → E2 GPIO22** | Module with on-board transistor and diode (SRD-05VDC-SL-C relay) |
+| Relay module **+ → 5 V**, **− → GND**, **S → E2 GPIO22** | Keyes_SR1y module with on-board transistor and diode (SRD-05VDC-SL-C relay). **Never pull S up to 5 V**: it's connected to an ESP pin (3.3 V max). |
 | Relay **COM ← 5 V through 6.6 kΩ** (2 × 3.3 kΩ in series) | Supplies STBY independently of both ESPs: with the 10 kΩ pull-down, the selected STBY sees 5 V × 10 / 16.6 ≈ **3.0 V** (TB6612 needs ≥ 2 V, max its 3.3 V supply) |
-| Relay **NC → driver 1 STBY**, relay **NO → driver 2 STBY** | Relay off = driver 1, relay on = driver 2 |
+| Relay **NC → driver 1 STBY**, relay **NO → driver 2 STBY** | Relay off = driver 1, relay on = driver 2. Check which outer terminal is NC: see "Checking the relay" |
 | **Driver 1 STBY → 10 kΩ → GND**, **driver 2 STBY → 10 kΩ → GND** | Keeps the unselected driver off |
 
 ### Power (car)
@@ -231,12 +237,12 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | Part | Details |
 |---|---|
 | Battery | 2 × 18650 Li-ion **in series (2S)**: 6.0–8.4 V, 7.4 V nominal |
-| DC-DC converter | LAOMAO DM0019X6 step-down (buck), set to **5 V** output |
+| DC-DC converter | Adjustable step-down (buck) module, pins **IN+, GND, VO+, EN**, set to **5 V** output. Replaced on 2026-12-03 after a short; a new one must be set to 5.0 V before connecting anything |
 | Motor drivers | 2 × TB6612FNG module (board marked TB408A2) |
 | Boards | E1 base MAC `20:6e:f1:08:a2:a8` (radio `…:a9`), E2 base MAC **TBD**, G1 `20:6e:f1:09:b1:b4` |
 
 ```
-2S 18650 (6.0–8.4 V) ──► Buck DM0019X6 (5 V out) ──┬──► E1 5V, E2 5V
+2S 18650 (6.0–8.4 V) ──► Buck IN+ … VO+ (5 V out) ─┬──► E1 5V, E2 5V
         │                                           ├──► driver 1 VM, driver 2 VM
         │                                           ├──► relay module VCC
         │                                           └──► 3.3 kΩ ── 3.3 kΩ ──► relay COM
@@ -250,6 +256,35 @@ Battery − ─── Buck GND ─── E1/E2 GND ─── driver GNDs ──�
 - **The cells have no protection.** Use protected cells or a 2S BMS, and charge externally. Don't let a cell drop below about 3.0 V.
 - **Add a capacitor on the 5 V rail** (≥ 470 µF near the drivers' VM). Motor start-up spikes can reset the ESPs.
 - The battery divider draws about 0.6 mA all the time; a power switch on the battery stops that.
+- **The divider takes the battery voltage**: its top end goes to the buck's **IN+** (battery +), not to VO+. On VO+ it would always read about 5 V.
+
+#### Power wiring (5 V and GND)
+
+Use the breadboard's long red (+) and blue (−) rails as the 5 V and GND bus. If you use rails on several breadboards, or a rail is split in the middle, bridge them (red to red, blue to blue). **Nothing from the battery goes on the 5 V rail**, and **3V3 never goes on a rail**: each ESP's 3V3 feeds only its own driver.
+
+| 5 V wire | From | To |
+|---|---|---|
+| 1 | Buck **VO+** | 5 V rail |
+| 2 | 5 V rail | E1 **5V** |
+| 3 | 5 V rail | E2 **5V** |
+| 4 | 5 V rail | Driver 1 **VM** |
+| 5 | 5 V rail | Driver 2 **VM** |
+| 6 | 5 V rail | Relay **+** |
+| 7 | 5 V rail | First 3.3 kΩ of the relay COM chain |
+
+| GND wire | From | To |
+|---|---|---|
+| 1 | Buck **GND** | GND rail |
+| 2 | Battery **−** | GND rail |
+| 3 | GND rail | E1 **GND** |
+| 4 | GND rail | E2 **GND** |
+| 5 | GND rail | Driver 1 **GND** |
+| 6 | GND rail | Driver 2 **GND** |
+| 7 | GND rail | Relay **−** |
+| 8 | GND rail | Battery divider 3.3 kΩ |
+| 9, 10 | GND rail | The 10 kΩ pull-downs of driver 1 and driver 2 STBY |
+
+**Before the first power-up**, unpowered, on the 200 Ω range: 5V ↔ GND, E1 3V3 ↔ GND and E2 3V3 ↔ GND must **not** read about 0 Ω. A GND wire landing on a 5V pin (this happened once) shorts the buck converter.
 
 ### Handheld gamepad (G1)
 
@@ -264,6 +299,19 @@ Battery − ─── Buck GND ─── E1/E2 GND ─── driver GNDs ──�
 | USB-C | USB power | No battery yet |
 
 ---
+
+## Checking the relay
+
+Do this after E2 is flashed and **before** connecting driver 2's outputs to the motors. Battery in, gamepad on, E1 driving normally (E1 green, E2 dim white). Measure STBY of each driver against GND (20 V range).
+
+| Result | Meaning | Fix |
+|---|---|---|
+| Driver 1 STBY ≈ 3 V, driver 2 STBY 0 V, relay off (no LED on the module) | Correct | – |
+| Relay **on** (LED lit) while E1 drives | Wrong on level | Set `SELECT_RELAY_ON_LEVEL = HIGH` in `RobotMain.ino`, upload E2 again |
+| Relay off, but driver 2 STBY ≈ 3 V | NC and NO swapped | Swap the two outer relay terminals |
+| Both 0 V | No 5 V on COM, or a STBY is shorted to GND | Check the 2 × 3.3 kΩ chain and the wiring |
+
+Then **unplug E2's 5V**: the relay must stay off and driver 1 STBY must stay at ≈ 3 V. Only then connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
 
 ## Testing the failover
 

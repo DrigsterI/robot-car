@@ -13,10 +13,15 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] Firmware: role from MAC, E1↔E2 UART link, takeover/handback logic, relay control on E2, control task with 1 s watchdog
 - [x] Gamepad sends to both controllers and reports each link
 - [x] Test builds: `-DIGNORE_GAMEPAD_AFTER_MS=…` (simulated radio loss), `-DBATTERY_TEST_EMPTY_V=…`
-- [ ] Wire E2, driver 2, relay module (STBY selector) and UART link
+- [x] Wire E2 and driver 2 (control pins, 3V3, VM, GND); E2 copies E1's GPIO20 → BIN2, GPIO21 → BIN1 (2026-12-03, see `BUILD_LOG.md`)
+- [x] Wire the relay module (S → E2 GPIO22, + / −, COM chain, STBY terminals)
+- [x] Wire the UART link, with a 1–3.3 kΩ resistor in series in each line
 - [x] Relay COM series resistor: 2 × 3.3 kΩ (≈ 3.0 V on STBY), STBY pull-downs 10 kΩ
-- [ ] Read E2's MAC; put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`
-- [ ] Verify the relay module's on level (`SELECT_RELAY_ON_LEVEL`) and that unpowered E2 = relay off
+- [ ] Re-check 5V ↔ GND (no short) after removing the wrong E1 GND → E2 5V wire; check the new buck converter outputs 5.0 V
+- [ ] Read E2's MAC; put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`; upload E1, E2 and G1
+- [ ] Verify the relay module's on level (`SELECT_RELAY_ON_LEVEL`; Keyes_SR1y is probably HIGH) and which terminal is NC/NO (README, "Checking the relay"); check that unpowered E2 = relay off
+- [ ] Check the UART link (`Link to E2 OK` / `Link to E1 OK`)
+- [ ] Connect driver 2's outputs to the motors, only after the relay check
 - [ ] Run the failover tests in the README; check with a multimeter that only one STBY is ever high
 
 ---
@@ -58,7 +63,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 ### 2.3 Feedback / telemetry
 - [x] 🟡 **Status LED on both boards.** Built-in RGB LED on GPIO8; colors are listed in the README under "Status LEDs". The gamepad can't show "link OK" until the next item is done.
 - [x] 🟡 **Confirm the link back to the gamepad.** ESP-NOW broadcasts never get a delivery confirmation, so the gamepad can't tell whether the car hears it. Either the car sends a small reply packet (relay state, battery), or the gamepad sends directly to the car's MAC address, so `esp_now_send_status_t` actually shows whether delivery worked. **Done:** the gamepad sends directly to the car's MAC; blinking yellow LED when deliveries stop.
-- [ ] 🟡 **Measure the battery voltage.** Wire a resistor divider from the 2S pack to an ADC pin. Show the voltage on the web page and stop the motors below about 6.4 V (3.2 V per cell). This also makes up for the missing BMS cutoff. **Firmware done** (GPIO0, 10k/3.3k divider); still to do: wire the divider, check against a multimeter, test the cutoff.
+- [ ] 🟡 **Measure the battery voltage.** Wire a resistor divider from the 2S pack to an ADC pin. Show the voltage on the web page and stop the motors below about 6.4 V (3.2 V per cell). This also makes up for the missing BMS cutoff. **Firmware done** (GPIO0, 10k/3.3k divider). **Divider wired** (top end on the buck's IN+); measured 1.96 V at 8.03 V battery. Still to do: compare the shown voltage with a multimeter at the same moment (the page showed about 6.6 V under load, 7.8 V without), test the cutoff.
 
 ## 3. Cleanups
 
@@ -82,4 +87,4 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [ ] 🔴 Set the buck converter to 5.0 V with a multimeter **before** connecting E1.
 - [ ] 🟡 ≥ 470 µF capacitor on the 5 V rail near the TB6612 VM pin.
 - [ ] 🟡 Don't power E1 from USB-C and the 5 V pin at the same time while flashing.
-- [ ] ⚪ Pull-up resistor (10 kΩ to 5 V/VCC) on the relay IN pin once the relay is connected, so it stays off during boot.
+- [x] ~~Pull-up resistor (10 kΩ to 5 V/VCC) on the relay IN pin~~ **Don't:** S is connected to E2 GPIO22, and ESP pins take 3.3 V max. Not needed for the Keyes_SR1y module.

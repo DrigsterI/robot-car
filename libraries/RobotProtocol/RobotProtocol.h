@@ -21,9 +21,8 @@ constexpr uint8_t PRIMARY_BASE_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa8};
 // E1 receives on its soft-AP MAC (base MAC + 1), E2 on its station MAC (= base
 // MAC). Both are printed by RobotMain at boot.
 constexpr uint8_t PRIMARY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa9};
-// TODO: fill in E2's MAC once it is connected. All zeros = not configured,
-// the gamepad then only sends to E1.
-constexpr uint8_t STANDBY_RADIO_MAC[6] = {0, 0, 0, 0, 0, 0};
+// All zeros = not configured; the gamepad then only sends to E1.
+constexpr uint8_t STANDBY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0x64, 0x7c};
 
 // Drive commands, as sent in ControlPacket::command.
 enum Command : uint8_t {

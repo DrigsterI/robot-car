@@ -107,4 +107,5 @@ The design itself is in the README; this file records the state of the real car.
 ### On battery
 
 - Driver 2's outputs connected to the motors, in parallel with driver 1.
-- First test on battery (no USB, both 5V on the rail): reported working.
+- Tested on battery (no USB, both 5V on the rail): normal driving with the gamepad; E1 fails while driving → E2 takes over and the car keeps responding, wheels turn the same way; multimeter: exactly one STBY high in each state.
+- Still open: E1 loses the gamepad while still running (README failover test 5).

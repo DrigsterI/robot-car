@@ -1,6 +1,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_mac.h>
 #include <RobotProtocol.h>  // Shared with RobotMain: channel, MACs, packet.
 
 // VRX=GPIO0, VRY=GPIO1. Joystick power must be 3V3, never 5V: on 5V the stick
@@ -16,13 +17,19 @@ const uint8_t JOYSTICK_Y_PIN = 1;
 const unsigned long LINK_TIMEOUT_MS = 300;
 const unsigned long NO_LINK_BLINK_MS = 250;
 // Readings at the ends of each axis, measured with JoystickCalibration
-// (joystick powered from 3V3). The two sides of an axis don't have exactly
-// the same travel, so each side is scaled separately. The center is measured
-// at every boot.
-const int JOYSTICK_X_MIN = 0;
-const int JOYSTICK_X_MAX = 3303;
-const int JOYSTICK_Y_MIN = 0;
-const int JOYSTICK_Y_MAX = 3307;
+// (joystick powered from 3V3), one row per gamepad in GAMEPAD_MACS order. The
+// board picks its row by MAC at boot, so G1 and G2 run the same firmware.
+// The two sides of an axis don't have exactly the same travel, so each side
+// is scaled separately. The center is measured at every boot.
+struct StickRange {
+  int xMin, xMax, yMin, yMax;
+};
+const StickRange STICK_RANGES[GAMEPAD_COUNT] = {
+    {0, 3303, 0, 3307},  // G1
+    {0, 3254, 0, 3256},  // G2, calibrated 2026-12-04
+};
+StickRange stick = STICK_RANGES[0];  // Set in setup(); G1's if the MAC is unknown.
+const char *gamepadName = "unknown";
 // Stick position -> throttle/steering (-100..100), per axis, as a percentage
 // of the travel on that side: inside DEADZONE it's 0 (the stick never rests
 // exactly in the center), beyond FULL_SCALE it's 100, linear in between.
@@ -149,8 +156,8 @@ void updateJoystick() {
                       analogRead(JOYSTICK_Y_PIN));
 
   // Stick forward lowers Y, stick right raises X.
-  throttle = -driveValue(deflectionPercent(joystickY, centerY, JOYSTICK_Y_MIN, JOYSTICK_Y_MAX));
-  steering = driveValue(deflectionPercent(joystickX, centerX, JOYSTICK_X_MIN, JOYSTICK_X_MAX));
+  throttle = -driveValue(deflectionPercent(joystickY, centerY, stick.yMin, stick.yMax));
+  steering = driveValue(deflectionPercent(joystickX, centerX, stick.xMin, stick.xMax));
 }
 
 bool insideMiddle(int value, int low, int high) {
@@ -174,8 +181,8 @@ bool tryCalibrateCenter() {
   int x = sumX / CENTER_SAMPLES;
   int y = sumY / CENTER_SAMPLES;
   bool steady = hiX - loX <= CENTER_MAX_NOISE && hiY - loY <= CENTER_MAX_NOISE;
-  bool centered = insideMiddle(x, JOYSTICK_X_MIN, JOYSTICK_X_MAX) &&
-                  insideMiddle(y, JOYSTICK_Y_MIN, JOYSTICK_Y_MAX);
+  bool centered = insideMiddle(x, stick.xMin, stick.xMax) &&
+                  insideMiddle(y, stick.yMin, stick.yMax);
   if (!steady || !centered) {
     Serial.printf("Let go of the stick (X=%d Y=%d, noise %d/%d%s%s)\n", x, y,
                   hiX - loX, hiY - loY, steady ? "" : ", moving",
@@ -233,6 +240,20 @@ void setup() {
   while (!Serial && millis() - serialWaitStart < STARTUP_SERIAL_WAIT_MS) delay(10);
 
   analogReadResolution(12);
+
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_BASE);
+  for (int i = 0; i < GAMEPAD_COUNT; i++) {
+    if (memcmp(mac, GAMEPAD_MACS[i], 6) == 0) {
+      stick = STICK_RANGES[i];
+      gamepadName = i == 0 ? "G1" : "G2";
+    }
+  }
+  Serial.printf("Gamepad %s (MAC %02x:%02x:%02x:%02x:%02x:%02x)%s\n", gamepadName, mac[0], mac[1],
+                mac[2], mac[3], mac[4], mac[5],
+                strcmp(gamepadName, "unknown") == 0
+                    ? ": not in GAMEPAD_MACS, the car will ignore it"
+                    : "");
 
   // Yellow until the stick is at rest. Nothing is sent before that, so the
   // car stays stopped.

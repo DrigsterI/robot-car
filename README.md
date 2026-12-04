@@ -384,13 +384,18 @@ All boards show up as "ESP32 Family Device". To see which is which without reset
 
 ## Joystick calibration
 
-`JoystickCalibration` is a separate sketch for G1. It measures the stick and prints suggested settings for `HandheldGamepad`.
+`JoystickCalibration` is a separate sketch for a gamepad. It measures the stick and prints suggested settings for `HandheldGamepad`.
 
-1. `tools/upload.sh G1 JoystickCalibration`, then open the serial monitor.
+1. `tools/upload.sh G1 JoystickCalibration` (or `G2`), then open the serial monitor.
 2. Confirm each step with the board's **BOOT** button (not the stick's button, which moves the stick): **center** (let go), **range** (circle the stick, then BOOT), **forward** (hold), **right** (hold). Don't hold BOOT during a reset.
-3. Copy the suggested `JOYSTICK_X/Y_MIN/MAX` into `HandheldGamepad.ino` and upload it again. (Its `MOVE_PERCENT`/`RELEASE_PERCENT` suggestions are from the old 5-command control and no longer used.)
+3. Copy the suggested `JOYSTICK_X/Y_MIN/MAX` into **that gamepad's row of `STICK_RANGES`** in `HandheldGamepad.ino` (row order = `GAMEPAD_MACS`) and upload it again. Each gamepad picks its row by MAC at boot and prints `Gamepad G1`/`G2`. (Its `MOVE_PERCENT`/`RELEASE_PERCENT` suggestions are from the old 5-command control and no longer used.)
 
-Last calibration (stick on 3V3): center X=1619 Y=1598, noise 20/44, range X 0..3303 and Y 0..3307, orientation OK.
+Last calibrations (sticks on 3V3):
+
+| Gamepad | Center | Noise | Range | Orientation |
+|---|---|---|---|---|
+| G1 | X=1619 Y=1598 | 20/44 | X 0..3303, Y 0..3307 | OK |
+| G2 (2026-12-04) | X=1572 Y=1664 | 12/21 | X 0..3254, Y 0..3256 | OK |
 
 ---
 

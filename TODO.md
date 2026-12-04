@@ -79,7 +79,7 @@ Two controllers on the car; the standby takes over when the active one fails or 
 - [x] ⚪ **Bundle the motor state.** One `Wheel` struct per wheel: its pins, mounting direction, ramp and PWM output (`rightWheel`, `leftWheel`).
 - [x] ⚪ **Move the web page out of the `.ino`.** Put the HTML in a `web_page.h` (still `static const char[]`) so `RobotMain.ino` holds only logic.
 - [x] ⚪ **Name the timing constants consistently.** All use `_MS` and sit in a "Timing" block at the top of each sketch (battery timings stay with the battery code); the LED blink rates and the calibration retry are named constants now.
-- [ ] ⚪ **Move the Wi-Fi name and password into a `config.h`**, with a committed `config.example.h`, if the repository will ever be public.
+- [x] ⚪ **Move the Wi-Fi name and password into a `config.h`**, with a committed `config.example.h`. Note: the old password `robotcar123` is still in the git history; change it in `config.h` before making the repository public.
 
 ## 4. Tooling
 

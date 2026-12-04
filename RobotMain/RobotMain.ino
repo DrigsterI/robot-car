@@ -23,9 +23,16 @@
 #include <freertos/queue.h>
 #include <RobotProtocol.h>  // Shared with HandheldGamepad: channel, MACs, packet.
 #include "web_page.h"       // WEB_PAGE: the control page served at "/" (E1 only).
+// Wi-Fi name and password: config.h (local, not committed), else the template.
+#if __has_include("config.h")
+#include "config.h"
+#else
+#warning "RobotMain/config.h missing: using config.example.h (copy it to config.h)"
+#include "config.example.h"
+#endif
 
-const char *WIFI_NAME = "Robot-Car";
-const char *WIFI_PASSWORD = "robotcar123";
+const char *WIFI_NAME = WIFI_NAME_VALUE;
+const char *WIFI_PASSWORD = WIFI_PASSWORD_VALUE;
 
 // ---- Pins -------------------------------------------------------------------
 // TB6612FNG (one per controller): PWMA/PWMB and VCC to that ESP's 3V3, VM to

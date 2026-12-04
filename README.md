@@ -114,7 +114,7 @@ The car mixes throttle and steering into the wheel speeds, so it can turn while 
 |---|---|
 | Role | Read from the board's base MAC at boot: `PRIMARY_BASE_MAC` = E1, anything else = E2. |
 | Radio start | Checks that Wi-Fi started on channel 6 (up to 3 attempts; otherwise **red LED** and `Wi-Fi start failed`), and warns if the board's radio MAC doesn't match `RobotProtocol.h` (the gamepads couldn't reach it). |
-| Wi-Fi (E1) | Creates the network **`Robot-Car`**, password **`robotcar123`**, on channel 6. E2 has no network of its own. |
+| Wi-Fi (E1) | Creates the network **`Robot-Car`** on channel 6. Name and password are in **`RobotMain/config.h`** (not committed; copy `config.example.h` to start). E2 has no network of its own. |
 | Web control (E1) | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive (full speed; left/right turn on the spot). **Space** or **STOP** stops. |
 | Gamepad receiver | **Only accepts packets from G1's and G2's MAC addresses** (`GAMEPAD_MACS`), and ignores anything with the wrong ID byte, version or length. Rejected senders are logged at most every 5 s, with their MAC. Logs `Gamepad G2 in control` etc. when control changes. |
 | Who's in control | **The web page wins** on E1: while web commands arrive, the gamepad's movement commands are ignored. |

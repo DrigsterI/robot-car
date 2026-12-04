@@ -131,25 +131,36 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
 
 
     const keys = { KeyW: 'forward', KeyA: 'left', KeyS: 'backward', KeyD: 'right' };
+    // Movement keys held down, oldest first. The newest one drives; releasing
+    // it falls back to the one still held instead of stopping.
+    const heldKeys = [];
     window.addEventListener('keydown', event => {
       if (event.code === 'Space') {
         event.preventDefault();
+        heldKeys.length = 0;
         stop();
         return;
       }
       const command = keys[event.code];
       if (!command) return;
       event.preventDefault();
+      if (event.repeat) return;  // Auto-repeat: already driving.
+      if (!heldKeys.includes(event.code)) heldKeys.push(event.code);
       start(command);
     });
     window.addEventListener('keyup', event => {
-      const command = keys[event.code];
-      if (command && activeCommand === command) {
-        event.preventDefault();
-        stop();
-      }
+      const index = heldKeys.indexOf(event.code);
+      if (index < 0) return;
+      event.preventDefault();
+      heldKeys.splice(index, 1);
+      if (activeCommand !== keys[event.code]) return;  // Not the one driving.
+      if (heldKeys.length > 0) start(keys[heldKeys[heldKeys.length - 1]]);
+      else stop();
     });
-    window.addEventListener('blur', stop);
+    window.addEventListener('blur', () => {
+      heldKeys.length = 0;
+      stop();
+    });
 
     // Status bar: poll /status; show "Disconnected" if no answer for 1.5 s.
     const el = id => document.getElementById(id);

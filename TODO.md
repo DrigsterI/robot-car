@@ -57,8 +57,8 @@ Two controllers on the car; the standby takes over when the active one fails or 
 - [x] 🟡 **Show connection loss on the page.** If `fetch` fails or the status goes stale, grey out the controls and show "Disconnected".
 - [ ] 🟡 **Switch to a WebSocket** instead of a new HTTP request every 150 ms. It's lower latency, keeps messages in order and doesn't block the loop. This needs a library such as `ESPAsyncWebServer` / `AsyncTCP`, or `WebSockets` by Links2004.
 - [x] ~~Make the relay a single toggle button~~ Obsolete: the relay is now the driver selector, not controlled from the page.
-- [ ] ⚪ **Keys interfere when several are held.** Releasing one key while holding another sends STOP. Track which keys are held and fall back to the one still held.
-- [ ] ⚪ **The page re-sends a command that's already active.** `start()` returns early if the command is already active, but the keyboard's auto-repeat still fires `keydown`. It's harmless, but the code could check `event.repeat`.
+- [x] ⚪ **Keys interfere when several are held.** The page tracks held keys; releasing the driving key falls back to the one still held.
+- [x] ⚪ **The page re-sends a command that's already active.** Auto-repeat `keydown` events are ignored (`event.repeat`).
 
 ### 2.2 Driving
 - [x] 🟡 **Speed control.** PWM on the direction inputs (no rewiring; PWMA/PWMB stay on 3V3). The gamepad sends throttle + steering, the car mixes them (turning while driving) and ramps each wheel. **Still to do:** tune `MOTOR_MIN_DUTY_PERCENT` and the dead zone on the car.

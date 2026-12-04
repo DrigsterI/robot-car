@@ -51,7 +51,7 @@ const int8_t LEFT_MOTOR_DIRECTION = 1;
 // E2 only: driver-select relay module input. Relay off = driver 1 (E1),
 // relay on = driver 2 (E2).
 const uint8_t SELECT_RELAY_PIN = 22;
-const uint8_t SELECT_RELAY_ON_LEVEL = LOW;  // Level on IN that switches the relay on.
+const uint8_t SELECT_RELAY_ON_LEVEL = HIGH;  // Level on S that switches the relay on (Keyes_SR1y: HIGH, measured).
 
 // UART link between E1 and E2: each board's GPIO16 (TX) to the other's GPIO17 (RX).
 const uint8_t LINK_TX_PIN = 16;

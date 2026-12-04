@@ -65,6 +65,16 @@ The design itself is in the README; this file records the state of the real car.
 - **The old E1 (`20:6e:f1:08:a2:a8`) no longer shows up on USB** (not even a brief connect), probably dead. Replaced by `20:6e:f1:0a:73:9c` (radio `…:9d`); `PRIMARY_BASE_MAC`, `PRIMARY_RADIO_MAC` and `tools/boards.sh` updated.
 - E1, E2 and G1 flashed. Over USB (no UART wires between them): E1 `role=E1/primary`, E2 `role=E2/standby`, both `gamepad=connected`; G1 `link=E1+E2`. E2 took over (`peer=lost`), as expected without the UART link.
 
+### Relay check
+
+- 5V ↔ GND unpowered: open (`1` on the 200 Ω range). No short.
+- **NC and NO were swapped:** relay off (LED dark), yet driver 2 STBY read 2.77 V. Swapped the two outer terminals.
+- **On level was wrong:** E2's serial output showed `TAKEOVER: E2 drives (E1 not responding)` while the relay stayed off. The Keyes_SR1y switches on **HIGH**; `SELECT_RELAY_ON_LEVEL` changed to HIGH. After that, with E2 driving: relay on, driver 1 STBY 0 V, driver 2 STBY ≈ 2.8 V.
+- Lesson: the first relay reading looked right only because E2 had taken over *and* the on level was inverted. Check E2's serial output (who drives) before trusting STBY readings.
+- **UART link not working:** E1 runs (Wi-Fi up) but E2 shows `peer=lost`, so E2 takes over 2 s after boot.
+
 ### Open
-- [ ] Wire the new E1 onto the car exactly like the old one.
+- [x] Wire the new E1 onto the car exactly like the old one.
+- [ ] Fix the UART link (measure idle ≈ 3.3 V on each TX and at the far RX pin).
+- [ ] Check that unpowered E2 = relay off.
 - [ ] Then the steps from 2026-12-03 "Open": 5V ↔ GND check, relay check, UART link, driver 2 outputs, failover tests.

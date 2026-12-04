@@ -209,7 +209,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | GPIO19 | Driver 1 **AIN2** | Driver 2 **AIN2** | Right motor |
 | GPIO20 | Driver 1 **BIN2** | Driver 2 **BIN2** | Left motor. Swapped compared with AIN; that's how E1 is wired, and E2 copies it |
 | GPIO21 | Driver 1 **BIN1** | Driver 2 **BIN1** | Left motor |
-| GPIO22 | – (leave unconnected) | **Relay module S** (IN) | On level: `SELECT_RELAY_ON_LEVEL` (LOW in the firmware; the Keyes_SR1y module is probably HIGH, **to be verified**) |
+| GPIO22 | – (leave unconnected) | **Relay module S** (IN) | On level: `SELECT_RELAY_ON_LEVEL` = HIGH (Keyes_SR1y, verified on the car) |
 | GPIO16 (label **TX**) | → resistor → E2 **RX** | → resistor → E1 **RX** | UART link, crossed. 1–3.3 kΩ in series in each line |
 | GPIO17 (label **RX**) | ← E2 **TX** | ← E1 **TX** | |
 | GPIO0 | Battery divider | – | Battery voltage ÷ 4.03 |
@@ -229,7 +229,7 @@ The UART series resistors: GPIO16/17 are the board's UART0 pins and may also be 
 | **AO1/AO2 → right motor, BO1/BO2 → left motor**, on *both* drivers, in parallel | Same polarity on both: driver 1 AO1 and driver 2 AO1 go to the same motor wire |
 | Relay module **+ → 5 V**, **− → GND**, **S → E2 GPIO22** | Keyes_SR1y module with on-board transistor and diode (SRD-05VDC-SL-C relay). **Never pull S up to 5 V**: it's connected to an ESP pin (3.3 V max). |
 | Relay **COM ← 5 V through 6.6 kΩ** (2 × 3.3 kΩ in series) | Supplies STBY independently of both ESPs: with the 10 kΩ pull-down, the selected STBY sees 5 V × 10 / 16.6 ≈ **3.0 V** (TB6612 needs ≥ 2 V, max its 3.3 V supply) |
-| Relay **NC → driver 1 STBY**, relay **NO → driver 2 STBY** | Relay off = driver 1, relay on = driver 2. Check which outer terminal is NC: see "Checking the relay" |
+| Relay **NC → driver 1 STBY**, relay **NO → driver 2 STBY** | Relay off = driver 1, relay on = driver 2. Verified on the car (the first wiring had them swapped) |
 | **Driver 1 STBY → 10 kΩ → GND**, **driver 2 STBY → 10 kΩ → GND** | Keeps the unselected driver off |
 
 ### Power (car)
@@ -307,7 +307,7 @@ Do this after E2 is flashed and **before** connecting driver 2's outputs to the 
 | Result | Meaning | Fix |
 |---|---|---|
 | Driver 1 STBY ≈ 3 V, driver 2 STBY 0 V, relay off (no LED on the module) | Correct | – |
-| Relay **on** (LED lit) while E1 drives | Wrong on level | Set `SELECT_RELAY_ON_LEVEL = HIGH` in `RobotMain.ino`, upload E2 again |
+| Relay **on** (LED lit) while E1 drives | Wrong on level | Flip `SELECT_RELAY_ON_LEVEL` in `RobotMain.ino` (now HIGH), upload E2 again |
 | Relay off, but driver 2 STBY ≈ 3 V | NC and NO swapped | Swap the two outer relay terminals |
 | Both 0 V | No 5 V on COM, or a STBY is shorted to GND | Check the 2 × 3.3 kΩ chain and the wiring |
 

@@ -17,11 +17,12 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] Wire the relay module (S → E2 GPIO22, + / −, COM chain, STBY terminals)
 - [x] Wire the UART link, with a 1–3.3 kΩ resistor in series in each line
 - [x] Relay COM series resistor: 2 × 3.3 kΩ (≈ 3.0 V on STBY), STBY pull-downs 10 kΩ
-- [ ] Re-check 5V ↔ GND (no short) after removing the wrong E1 GND → E2 5V wire; check the new buck converter outputs 5.0 V
+- [x] Re-check 5V ↔ GND (no short) after removing the wrong E1 GND → E2 5V wire; check the new buck converter outputs 5.0 V
 - [x] Read E2's MAC (`20:6e:f1:08:64:7c`); put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`
 - [x] Upload E1, E2 and G1 (2026-12-04; E1 replaced by `20:6e:f1:0a:73:9c`). Over USB all three report the right role and G1 shows `link=E1+E2`
-- [ ] Wire the new E1 onto the car like the old one (GPIO20 → BIN2, GPIO21 → BIN1)
-- [ ] Verify the relay module's on level (`SELECT_RELAY_ON_LEVEL`; Keyes_SR1y is probably HIGH) and which terminal is NC/NO (README, "Checking the relay"); check that unpowered E2 = relay off
+- [x] Wire the new E1 onto the car like the old one (GPIO20 → BIN2, GPIO21 → BIN1)
+- [x] Relay on level: HIGH (`SELECT_RELAY_ON_LEVEL`); NC/NO were swapped and are fixed
+- [ ] Check that unpowered E2 = relay off
 - [ ] Check the UART link (`Link to E2 OK` / `Link to E1 OK`)
 - [ ] Connect driver 2's outputs to the motors, only after the relay check
 - [ ] Run the failover tests in the README; check with a multimeter that only one STBY is ever high

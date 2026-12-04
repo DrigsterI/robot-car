@@ -73,8 +73,14 @@ The design itself is in the README; this file records the state of the real car.
 - Lesson: the first relay reading looked right only because E2 had taken over *and* the on level was inverted. Check E2's serial output (who drives) before trusting STBY readings.
 - **UART link not working:** E1 runs (Wi-Fi up) but E2 shows `peer=lost`, so E2 takes over 2 s after boot.
 
+### UART link: GPIO16/17 unusable
+
+- With the new `link=` counter E2 showed `link=0b/0f`: not a single byte arrived.
+- Loopback on E2 (jumper GPIO16 → GPIO17, test sketch): GPIO17 read HIGH even with GPIO16 LOW and the internal pull-down on. The board has a second USB-C port with a **CH343** USB-UART chip, which drives GPIO17 (UART0 RX).
+- Loopback GPIO10 → GPIO11: `HELLO` received, GPIO levels correct. Link moved to **GPIO10 (TX) / GPIO11 (RX)** in the firmware. With the jumper, E2 receives its own frames (`link=1277b/319f`).
+
 ### Open
 - [x] Wire the new E1 onto the car exactly like the old one.
-- [ ] Fix the UART link (measure idle ≈ 3.3 V on each TX and at the far RX pin).
+- [ ] Rewire the link to GPIO10/11 on both boards (crossed, resistors kept), flash E1, check `Link to E1 OK`.
 - [ ] Check that unpowered E2 = relay off.
 - [ ] Then the steps from 2026-12-03 "Open": 5V ↔ GND check, relay check, UART link, driver 2 outputs, failover tests.

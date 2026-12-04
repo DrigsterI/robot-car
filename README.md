@@ -211,8 +211,9 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | GPIO20 | Driver 1 **BIN2** | Driver 2 **BIN2** | Left motor. Swapped compared with AIN; that's how E1 is wired, and E2 copies it |
 | GPIO21 | Driver 1 **BIN1** | Driver 2 **BIN1** | Left motor |
 | GPIO22 | – (leave unconnected) | **Relay module S** (IN) | On level: `SELECT_RELAY_ON_LEVEL` = HIGH (Keyes_SR1y, verified on the car) |
-| GPIO16 (label **TX**) | → resistor → E2 **RX** | → resistor → E1 **RX** | UART link, crossed. 1–3.3 kΩ in series in each line |
-| GPIO17 (label **RX**) | ← E2 **TX** | ← E1 **TX** | |
+| GPIO10 (link TX) | → resistor → E2 **GPIO11** | → resistor → E1 **GPIO11** | UART link, crossed. 1–3.3 kΩ in series in each line |
+| GPIO11 (link RX) | ← E2 **GPIO10** | ← E1 **GPIO10** | |
+| GPIO16/17 (label TX/RX) | – (leave unconnected) | – (leave unconnected) | Driven by the on-board CH343; unusable for the link |
 | GPIO0 | Battery divider | – | Battery voltage ÷ 4.03 |
 | GPIO8 | Built-in RGB LED | Built-in RGB LED | Status LED |
 | 3V3 | Driver 1 **VCC**, **PWMA**, **PWMB** | Driver 2 **VCC**, **PWMA**, **PWMB** | Each driver from its own controller |
@@ -220,7 +221,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 
 **Both controllers must be wired identically** (GPIO18–21 to the same driver inputs). Otherwise a wheel turns the other way after a takeover.
 
-The UART series resistors: GPIO16/17 are the board's UART0 pins and may also be connected to the on-board USB-UART chip (CH343, not verified). A resistor in each line stops two outputs from fighting; at 115200 baud it doesn't affect the link.
+**Why not the TX/RX pins:** GPIO16/17 are UART0 and connected to the board's CH343 USB-UART chip (the second USB-C port). The CH343 holds GPIO17 high, so the other board's signal never gets through (verified with a loopback test). The series resistors stay: they stop two outputs from fighting if a line is miswired or one board is unpowered; at 115200 baud they don't affect the link.
 
 ### Motor drivers and relay
 

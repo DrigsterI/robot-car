@@ -53,9 +53,11 @@ const int8_t LEFT_MOTOR_DIRECTION = 1;
 const uint8_t SELECT_RELAY_PIN = 22;
 const uint8_t SELECT_RELAY_ON_LEVEL = HIGH;  // Level on S that switches the relay on (Keyes_SR1y: HIGH, measured).
 
-// UART link between E1 and E2: each board's GPIO16 (TX) to the other's GPIO17 (RX).
-const uint8_t LINK_TX_PIN = 16;
-const uint8_t LINK_RX_PIN = 17;
+// UART link between E1 and E2: each board's GPIO10 (TX) to the other's GPIO11 (RX).
+// Not GPIO16/17 (labelled TX/RX): the on-board CH343 USB-UART chip drives
+// GPIO17 and the other board's signal never gets through.
+const uint8_t LINK_TX_PIN = 10;
+const uint8_t LINK_RX_PIN = 11;
 const uint32_t LINK_BAUD = 115200;
 
 // ---- Timing -----------------------------------------------------------------

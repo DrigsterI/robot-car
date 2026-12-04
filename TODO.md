@@ -16,6 +16,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] Wire E2 and driver 2 (control pins, 3V3, VM, GND); E2 copies E1's GPIO20 → BIN2, GPIO21 → BIN1 (2026-12-03, see `BUILD_LOG.md`)
 - [x] Wire the relay module (S → E2 GPIO22, + / −, COM chain, STBY terminals)
 - [x] Wire the UART link, with a 1–3.3 kΩ resistor in series in each line
+- [ ] Move the link wires from GPIO16/17 to **GPIO10 (TX) / GPIO11 (RX)** on both boards (the CH343 holds GPIO17 high); flash E1
 - [x] Relay COM series resistor: 2 × 3.3 kΩ (≈ 3.0 V on STBY), STBY pull-downs 10 kΩ
 - [x] Re-check 5V ↔ GND (no short) after removing the wrong E1 GND → E2 5V wire; check the new buck converter outputs 5.0 V
 - [x] Read E2's MAC (`20:6e:f1:08:64:7c`); put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`

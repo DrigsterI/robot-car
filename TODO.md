@@ -28,7 +28,8 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] E1 unplugged → E2 takes over, relay on, driver 1 STBY 0 V, driver 2 STBY ≈ 2.8 V (2026-12-04)
 - [x] Connect driver 2's outputs to the motors, only after the relay check
 - [x] Failover on battery: normal driving, E1 fails while driving → E2 takes over, only one STBY high in each state (2026-12-04)
-- [ ] Failover test 5 (README): E1 loses the gamepad (`-DIGNORE_GAMEPAD_AFTER_MS=10000`)
+- [x] Failover test 5 (README): E1 loses the gamepad while driving → E2 takes over (test build with 60 s; normal build back on E1)
+- [ ] Battery reading sags to ≈ 6.3 V under motor load, below the 6.4 V cutoff: check with a multimeter under load before a long drive (see 2.3)
 
 ---
 

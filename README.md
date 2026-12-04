@@ -323,7 +323,7 @@ Lift the wheels off the table. Watch E2 with `tools/monitor.sh E2` (look for `TA
 | 2 | Hold forward, **press RST on E1** | The wheels pause briefly (< 0.5 s), then keep turning: E2 has taken over (E2 green, `TAKEOVER: E2 drives (E1 not responding)`). E1 comes back as dim white. |
 | 3 | Hold forward, **press RST on E2** | Relay drops out, E1 drives (E1 green), wheels keep turning after a short pause |
 | 4 | **Unplug E1's 5 V** while driving | E2 takes over |
-| 5 | **E1 loses the gamepad:** upload a test build to E1 that ignores the gamepad after 10 s: `tools/upload.sh E1 RobotMain --build-property "compiler.cpp.extra_flags=-DIGNORE_GAMEPAD_AFTER_MS=10000"`. Hold forward. | After 10 s: `TAKEOVER: E2 drives (E1 lost the gamepad)`, wheels keep turning. **Upload the normal build to E1 afterwards.** |
+| 5 | **E1 loses the gamepad:** upload a test build to E1 that ignores the gamepad after 60 s: `tools/upload.sh E1 RobotMain --build-property "compiler.cpp.extra_flags=-DIGNORE_GAMEPAD_AFTER_MS=60000"`. Flashing silences E1, so E2 takes over: **press RST on E2** so E1 drives again, then hold forward. | At E1 uptime 60 s: `TAKEOVER: E2 drives (E1 lost the gamepad)`, wheels keep turning. **Upload the normal build to E1 afterwards.** |
 | 6 | **Pull one UART wire** | E2 takes over; E1 can't move the car (its driver is disabled) |
 | 7 | **Both drivers never enabled:** measure STBY of driver 1 and 2 with a multimeter in every state above | Exactly one is high (≈ 3 V), the other 0 V |
 

@@ -108,4 +108,5 @@ The design itself is in the README; this file records the state of the real car.
 
 - Driver 2's outputs connected to the motors, in parallel with driver 1.
 - Tested on battery (no USB, both 5V on the rail): normal driving with the gamepad; E1 fails while driving → E2 takes over and the car keeps responding, wheels turn the same way; multimeter: exactly one STBY high in each state.
-- Still open: E1 loses the gamepad while still running (README failover test 5).
+- **E1 loses the gamepad while driving** (test build `-DIGNORE_GAMEPAD_AFTER_MS=60000`, then RST on E2 so E1 drives): at uptime 60 s E1 printed `Gamepad signal lost`, stopped, and E2 took over (`driver=E2 peer=active,gamepad`). Normal build back on E1. The first try with 10 s didn't count: E2 had already taken over while E1 was being flashed.
+- **Battery reading under load:** 7.6 V standing, **6.3–6.8 V while the motors run**, flapping between `low` and `ok`. The cutoff (6.4 V for 3 s, latched, also stops E2 via the link) could trigger on a long drive. Not yet checked with a multimeter under load.

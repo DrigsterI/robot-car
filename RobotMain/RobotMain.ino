@@ -307,6 +307,11 @@ void sendLinkFrame(uint8_t flags) {
   Serial1.write(frame, sizeof(frame));
 }
 
+// Raw link bytes and valid frames received, shown in STATUS to tell a dead
+// wire (no bytes) from a garbled one (bytes but no frames).
+volatile uint32_t linkBytesReceived = 0;
+volatile uint32_t linkFramesReceived = 0;
+
 // Reads all available bytes; returns true if at least one valid frame arrived.
 bool readLinkFrames(uint8_t &flags) {
   static uint8_t buffer[4];
@@ -314,12 +319,14 @@ bool readLinkFrames(uint8_t &flags) {
   bool received = false;
   while (Serial1.available()) {
     uint8_t byte = Serial1.read();
+    linkBytesReceived = linkBytesReceived + 1;
     if (count == 0 && byte != LINK_MAGIC) continue;  // Resynchronize on the magic byte.
     buffer[count++] = byte;
     if (count < sizeof(buffer)) continue;
     if (buffer[3] == linkCheck(buffer[1], buffer[2])) {
       flags = buffer[1];
       received = true;
+      linkFramesReceived = linkFramesReceived + 1;
       count = 0;
     } else {
       // Bad frame (e.g. boot messages on the UART): drop the first byte and
@@ -530,10 +537,11 @@ void printStatus() {
   if (millis() - lastStatusMs < STATUS_INTERVAL_MS) return;
   lastStatusMs = millis();
   Serial.printf("STATUS role=%s driver=%s peer=%s control=%s motors=%s gamepad=%s "
-                "battery=%.2fV(%s) takeovers=%lu safetyStops=%lu rejected=%lu uptime=%lus\n",
+                "link=%lub/%luf battery=%.2fV(%s) takeovers=%lu safetyStops=%lu rejected=%lu "
+                "uptime=%lus\n",
                 roleName(), enabledDriver(), peerState(), controlSource(),
                 commandName(appliedCommand), remoteActive ? "connected" : "none",
-                batteryVolts, batteryEmpty ? "empty" : batteryStateName(),
+                (unsigned long)linkBytesReceived, (unsigned long)linkFramesReceived, batteryVolts, batteryEmpty ? "empty" : batteryStateName(),
                 (unsigned long)takeoverCount, (unsigned long)safetyStopCount,
                 (unsigned long)rejectedPacketCount, millis() / 1000);
 }

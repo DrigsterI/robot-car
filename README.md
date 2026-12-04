@@ -109,7 +109,7 @@ Only one direction at a time; there's no diagonal driving.
 At boot each controller waits up to 1.5 s for a serial monitor, then prints its role, its radio MAC and events (gamepad connected/lost, link OK/LOST, TAKEOVER/HANDBACK, safety stops, battery, rejected senders), plus a status line every 2 s:
 
 ```
-STATUS role=E1/primary driver=E1 peer=standby,gamepad control=gamepad motors=stop gamepad=connected battery=7.42V(ok) takeovers=0 safetyStops=0 rejected=0 uptime=6s
+STATUS role=E1/primary driver=E1 peer=standby,gamepad control=gamepad motors=stop gamepad=connected link=400b/100f battery=7.42V(ok) takeovers=0 safetyStops=0 rejected=0 uptime=6s
 ```
 
 | Field | Meaning |
@@ -120,6 +120,7 @@ STATUS role=E1/primary driver=E1 peer=standby,gamepad control=gamepad motors=sto
 | `control` | `standby` (this controller isn't driving), `web`, `gamepad` or `none` |
 | `motors` | What this controller's motor pins do: `stop`, `forward`, `backward`, `left`, `right` |
 | `gamepad` | `connected` if packets from G1 arrived in the last 450 ms |
+| `link` | Link bytes / valid frames received from the other controller since boot. `0b` = nothing arrives (wire or pin); bytes without frames = garbled |
 | `battery` | Voltage and state: `none`, `ok`, `low` or `empty` |
 | `takeovers` | (E2) how often E2 has taken over |
 | `safetyStops` | How often the motors were stopped because commands stopped arriving |

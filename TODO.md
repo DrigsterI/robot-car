@@ -76,7 +76,7 @@ Two controllers on the car; the standby takes over when the active one fails or 
 - [x] ⚪ **Replace the magic numbers** `0..4` for commands with an `enum class Command : uint8_t { Stop, Forward, Backward, Left, Right }` shared by both sketches. `commandName()` and the web routes can then use it.
 - [x] ⚪ **One shared protocol header.** `ControlPacket`, the magic byte, the version, `RADIO_CHANNEL` and the command enum are copied in both sketches. Move them to a local library (for example `libraries/RobotProtocol/RobotProtocol.h`) and build with `arduino-cli compile --libraries libraries`. Add `static_assert(sizeof(ControlPacket) == 8)` so a change in size fails at compile time.
 - [x] ⚪ **Remove the redundant timeout.** `MOTOR_TIMEOUT_MS` is now the 500 ms timeout enforced by `driveTask()`.
-- [ ] ⚪ **Bundle the motor state.** The wheel ramps are already a struct (`WheelRamp`); the four pin constants, the per-wheel direction and `setWheel()` could join them in one `Wheel` struct.
+- [x] ⚪ **Bundle the motor state.** One `Wheel` struct per wheel: its pins, mounting direction, ramp and PWM output (`rightWheel`, `leftWheel`).
 - [x] ⚪ **Move the web page out of the `.ino`.** Put the HTML in a `web_page.h` (still `static const char[]`) so `RobotMain.ino` holds only logic.
 - [x] ⚪ **Name the timing constants consistently.** All use `_MS` and sit in a "Timing" block at the top of each sketch (battery timings stay with the battery code); the LED blink rates and the calibration retry are named constants now.
 - [ ] ⚪ **Move the Wi-Fi name and password into a `config.h`**, with a committed `config.example.h`, if the repository will ever be public.

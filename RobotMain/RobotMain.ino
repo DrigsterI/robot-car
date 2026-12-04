@@ -33,7 +33,7 @@ const char *WIFI_PASSWORD = "robotcar123";
 // AO1/AO2 = right motor, BO1/BO2 = left motor; both drivers' outputs are wired
 // in parallel to the same two motors.
 // Speed: PWMA/PWMB are tied high, so the speed is set by PWM on the direction
-// inputs instead (see setWheel()).
+// inputs instead (see Wheel::write()).
 const uint8_t RIGHT_AIN1 = 18;
 const uint8_t RIGHT_AIN2 = 19;
 const uint8_t LEFT_BIN1 = 20;
@@ -111,8 +111,6 @@ volatile bool isActive = false;       // This controller's commands reach the mo
 volatile bool relayEngaged = false;   // E2: relay on, driver 2 enabled.
 volatile bool peerAlive = false;      // Link frames arriving from the other controller.
 volatile uint8_t peerFlags = 0;
-volatile int8_t appliedLeft = 0;   // What this controller's motor pins do, -100..100.
-volatile int8_t appliedRight = 0;
 volatile uint32_t safetyStopCount = 0;
 volatile uint32_t takeoverCount = 0;
 bool radioFailed = false;
@@ -297,41 +295,75 @@ void requestWebDrive(int8_t throttle, int8_t steering) {
 // ---- Motor output -------------------------------------------------------------
 const uint32_t PWM_FULL = 1u << MOTOR_PWM_BITS;  // Duty for "always high".
 
-bool setupMotorPins() {
-  bool ok = true;
-  for (uint8_t pin : {RIGHT_AIN1, RIGHT_AIN2, LEFT_BIN1, LEFT_BIN2}) {
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, LOW);
-    ok = ledcAttach(pin, MOTOR_PWM_HZ, MOTOR_PWM_BITS) && ok;
-    ledcWrite(pin, 0);
-  }
-  return ok;
-}
+// One wheel: its two TB6612FNG inputs, which way its motor is mounted, and
+// its ramp. Only controlTask drives it; `applied` is read for the status.
+struct Wheel {
+  const uint8_t pin1, pin2;
+  const int8_t mounting;  // 1 = normal, -1 = motor wired the other way round.
+  volatile int applied = 0;  // Speed on the pins now, -100..100 (before `mounting`).
 
-// speed -100..100. TB6612FNG inputs: HIGH/LOW drives one way, LOW/HIGH the
-// other, HIGH/HIGH brakes, LOW/LOW coasts. For a partial speed the "drive"
-// input stays HIGH and the other one is PWMed, so the motor alternates
-// between driving and braking: the speed follows the duty almost linearly.
-void setWheel(uint8_t pin1, uint8_t pin2, int speed) {
-  if (speed == 0) {
-    ledcWrite(pin1, 0);
-    ledcWrite(pin2, 0);
-    return;
-  }
-  int magnitude = min(abs(speed), (int)DRIVE_MAX);
-  int dutyPercent = MOTOR_MIN_DUTY_PERCENT +
-                    (100 - MOTOR_MIN_DUTY_PERCENT) * magnitude / DRIVE_MAX;
-  uint32_t brake = PWM_FULL - PWM_FULL * dutyPercent / 100;
-  ledcWrite(speed > 0 ? pin1 : pin2, PWM_FULL);
-  ledcWrite(speed > 0 ? pin2 : pin1, brake);
-}
+  Wheel(uint8_t in1, uint8_t in2, int8_t mount) : pin1(in1), pin2(in2), mounting(mount) {}
 
-void writeMotors(int left, int right) {
-  setWheel(RIGHT_AIN1, RIGHT_AIN2, right * RIGHT_MOTOR_DIRECTION);
-  setWheel(LEFT_BIN1, LEFT_BIN2, left * LEFT_MOTOR_DIRECTION);
-  appliedLeft = left;
-  appliedRight = right;
-}
+  // Both inputs LOW (coasting), PWM attached. False if the PWM won't start.
+  bool begin() {
+    bool ok = true;
+    for (uint8_t pin : {pin1, pin2}) {
+      pinMode(pin, OUTPUT);
+      digitalWrite(pin, LOW);
+      ok = ledcAttach(pin, MOTOR_PWM_HZ, MOTOR_PWM_BITS) && ok;
+      ledcWrite(pin, 0);
+    }
+    return ok;
+  }
+
+  // Called every control period with the requested speed: faster only
+  // gradually, slower at once, and a coast pause before reversing.
+  void drive(int target, unsigned long now) {
+    int8_t targetDirection = (target > 0) - (target < 0);
+    if (output != 0 && targetDirection != lastDirection) {
+      output = 0;  // Reversing or stopping: coast first.
+      stoppedAtMs = now;
+    } else if (output == 0 && targetDirection != 0 && targetDirection != lastDirection &&
+               now - stoppedAtMs < DIRECTION_CHANGE_PAUSE_MS) {
+      // Still in the pause before the reversal.
+    } else if (abs(target) <= abs(output)) {
+      output = target;  // Slower in the same direction.
+    } else {
+      const int step = max(1, (int)(DRIVE_MAX * CONTROL_PERIOD_MS / WHEEL_ACCEL_MS));
+      output += targetDirection * min(step, abs(target - output));
+    }
+    if (output != 0) lastDirection = targetDirection;
+    write(output);
+  }
+
+ private:
+  int output = 0;
+  int8_t lastDirection = 0;  // Sign of the last non-zero output.
+  unsigned long stoppedAtMs = 0;
+
+  // speed -100..100. TB6612FNG inputs: HIGH/LOW drives one way, LOW/HIGH the
+  // other, HIGH/HIGH brakes, LOW/LOW coasts. For a partial speed the "drive"
+  // input stays HIGH and the other one is PWMed, so the motor alternates
+  // between driving and braking: the speed follows the duty almost linearly.
+  void write(int speed) {
+    applied = speed;
+    speed *= mounting;
+    if (speed == 0) {
+      ledcWrite(pin1, 0);
+      ledcWrite(pin2, 0);
+      return;
+    }
+    int magnitude = min(abs(speed), (int)DRIVE_MAX);
+    int dutyPercent = MOTOR_MIN_DUTY_PERCENT +
+                      (100 - MOTOR_MIN_DUTY_PERCENT) * magnitude / DRIVE_MAX;
+    uint32_t brake = PWM_FULL - PWM_FULL * dutyPercent / 100;
+    ledcWrite(speed > 0 ? pin1 : pin2, PWM_FULL);
+    ledcWrite(speed > 0 ? pin2 : pin1, brake);
+  }
+};
+
+Wheel rightWheel(RIGHT_AIN1, RIGHT_AIN2, RIGHT_MOTOR_DIRECTION);
+Wheel leftWheel(LEFT_BIN1, LEFT_BIN2, LEFT_MOTOR_DIRECTION);
 
 // Throttle + steering -> wheel speeds ("arcade" mixing). Full throttle plus
 // full steering would ask one wheel for 200 %, so both are scaled down
@@ -346,38 +378,9 @@ void mixDrive(int throttle, int steering, int &left, int &right) {
   }
 }
 
-// One wheel's output, moved towards the requested speed every control period:
-// faster only gradually, slower at once, and a coast pause before reversing.
-struct WheelRamp {
-  int output = 0;
-  int8_t lastDirection = 0;  // Sign of the last non-zero output.
-  unsigned long stoppedAtMs = 0;
-
-  int update(int target, unsigned long now) {
-    int8_t targetDirection = (target > 0) - (target < 0);
-    if (output != 0 && targetDirection != lastDirection) {
-      output = 0;  // Reversing or stopping: coast first.
-      stoppedAtMs = now;
-      return output;
-    }
-    if (output == 0 && targetDirection != 0 && targetDirection != lastDirection &&
-        now - stoppedAtMs < DIRECTION_CHANGE_PAUSE_MS) {
-      return output;  // Still in the pause before the reversal.
-    }
-    if (abs(target) <= abs(output)) {
-      output = target;  // Slower in the same direction.
-    } else {
-      const int step = max(1, (int)(DRIVE_MAX * CONTROL_PERIOD_MS / WHEEL_ACCEL_MS));
-      output += targetDirection * min(step, abs(target - output));
-    }
-    if (output != 0) lastDirection = targetDirection;
-    return output;
-  }
-};
-
 const char *motorsText() {
   static char text[24];
-  int left = appliedLeft, right = appliedRight;
+  int left = leftWheel.applied, right = rightWheel.applied;
   if (left == 0 && right == 0) return "stop";
   snprintf(text, sizeof(text), "L%+d/R%+d", left, right);
   return text;
@@ -462,7 +465,6 @@ void controlTask(void *) {
   unsigned long switchWantedSinceMs = 0;
   unsigned long lastSwitchMs = 0;
   bool wasWebInControl = false;
-  WheelRamp leftWheel, rightWheel;
 
   for (;;) {
     esp_task_wdt_reset();
@@ -599,7 +601,8 @@ void controlTask(void *) {
     // -- Motor pins: mix, then ramp each wheel
     int left, right;
     mixDrive(throttle, steering, left, right);
-    writeMotors(leftWheel.update(left, now), rightWheel.update(right, now));
+    leftWheel.drive(left, now);
+    rightWheel.drive(right, now);
     vTaskDelay(pdMS_TO_TICKS(CONTROL_PERIOD_MS));
   }
 }
@@ -698,7 +701,7 @@ void handleStatus() {
 void setup() {
   // Motor pins low and the relay off before anything else. (A pin made an
   // output starts LOW for a few microseconds - far too short for the relay.)
-  bool motorsReady = setupMotorPins();
+  bool motorsReady = rightWheel.begin() & leftWheel.begin();  // & so both run.
 
   uint8_t baseMac[6];
   esp_read_mac(baseMac, ESP_MAC_BASE);

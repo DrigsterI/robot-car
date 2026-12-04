@@ -84,8 +84,8 @@ Two controllers on the car; the standby takes over when the active one fails or 
 ## 4. Tooling
 
 - [x] ⚪ **Set up code completion in VSCodium.** `tools/clangd-setup.sh` (task "clangd setup") writes `compile_commands.json` pointing at the real `.ino` files; `.vscode/settings.json` sets up clangd. `clangd --check` parses all three sketches without errors.
-- [ ] ⚪ **Compile check on every push.** A GitHub Actions workflow (`arduino/compile-sketches`) that builds both sketches for `esp32c6`.
-- [ ] ⚪ **Pin the core version** in the README (currently 4.0.0) so the project still builds after future core updates.
+- [x] ⚪ **Compile check on every push.** `.github/workflows/compile.yml` (`arduino/compile-sketches`) builds all three sketches with core 4.0.0. Not run yet: needs Actions enabled on the school GitHub.
+- [x] ⚪ **Pin the core version.** README installs `esp32:esp32@4.0.0`; the CI build uses the same version.
 
 ## 5. Hardware (not code)
 

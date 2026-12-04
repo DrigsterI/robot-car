@@ -23,6 +23,7 @@ robot-car/
   tools/upload.sh, tools/monitor.sh    # upload to / read from a board by name (E1, E2, G1, G2)
   tools/clangd-setup.sh                # compile_commands.json for code completion
   .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
+  .github/workflows/compile.yml        # compile check on every push (core 4.0.0)
 ```
 
 ---
@@ -353,12 +354,12 @@ Lift the wheels off the table. Watch E2 with `tools/monitor.sh E2` (look for `TA
 
 ## Building & flashing
 
-Requires **Arduino-ESP32 core 3.3 or newer** (tested with 4.0.0). PlatformIO's official `espressif32` platform can't build this code; use `arduino-cli` or the *pioarduino* fork.
+Uses **Arduino-ESP32 core 4.0.0** (pinned below and in the CI build; 3.3 or newer should work). PlatformIO's official `espressif32` platform can't build this code; use `arduino-cli` or the *pioarduino* fork.
 
 ```sh
 arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
 arduino-cli core update-index
-arduino-cli core install esp32:esp32
+arduino-cli core install esp32:esp32@4.0.0
 ```
 
 **Upload by board name** (finds the port by MAC, so the wrong board can't be flashed when several are plugged in):

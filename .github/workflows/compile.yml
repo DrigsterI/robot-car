@@ -1,0 +1,28 @@
+# Builds every sketch on each push and pull request, with the same core
+# version as the README. Without RobotMain/config.h (not committed) the build
+# uses config.example.h.
+name: Compile
+
+on: [push, pull_request]
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: esp32:esp32:esp32c6:CDCOnBoot=cdc
+          platforms: |
+            - name: esp32:esp32
+              source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+              version: 4.0.0
+          libraries: |
+            - source-path: ./libraries/RobotProtocol
+          sketch-paths: |
+            - RobotMain
+            - HandheldGamepad
+            - JoystickCalibration
+          cli-compile-flags: |
+            - --warnings
+            - all

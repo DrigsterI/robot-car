@@ -23,7 +23,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] Upload E1, E2 and G1 (2026-12-04; E1 replaced by `20:6e:f1:0a:73:9c`). Over USB all three report the right role and G1 shows `link=E1+E2`
 - [x] Wire the new E1 onto the car like the old one (GPIO20 → BIN2, GPIO21 → BIN1)
 - [x] Relay on level: HIGH (`SELECT_RELAY_ON_LEVEL`); NC/NO were swapped and are fixed
-- [ ] Check that unpowered E2 = relay off
+- [x] Check that unpowered E2 = relay off; E1 then drives on driver 1
 - [x] Check the UART link: frames in both directions; E1 drives, E2 standby, relay off
 - [x] E1 unplugged → E2 takes over, relay on, driver 1 STBY 0 V, driver 2 STBY ≈ 2.8 V (2026-12-04)
 - [ ] Connect driver 2's outputs to the motors, only after the relay check

@@ -89,8 +89,15 @@ The design itself is in the README; this file records the state of the real car.
 - E2 had taken over while E1 was being flashed and kept driving (by design: it hands back only if it loses the gamepad). After a reset of E2: E1 `driver=E1 control=gamepad`, E2 `control=standby takeovers=0`.
 - **E1 unplugged** (it ran on USB only): E2 `driver=E2 peer=lost control=gamepad takeovers=1`, relay on, driver 1 STBY 0 V, driver 2 STBY ≈ 2.8 V.
 
+### Unpowered E2
+
+- E2 unplugged: E1 took over (green), relay off, but **the car didn't drive** and both STBY read 0 V. With E2 back on USB, the car drove with E1.
+- Cause: the buck's VO+ (5.0 V measured at the module) **wasn't connected to the 5 V rail**. The rail, and with it the relay COM chain and coil, was powered only through E2's 5V pin from USB. Fixed by wiring VO+ to the rail.
+- After the fix: E2 unplugged → relay off, E1 drives on driver 1.
+- Found on the car: **driver VM is on the battery (7.8 V)**, not on the 5 V buck as the README says. Fine for the TB6612 (2.5–13.5 V); the motors get more voltage than with 5 V. Decide which to keep, then update the README.
+
 ### Open
-- [ ] Check that unpowered E2 = relay off.
+- [x] Check that unpowered E2 = relay off.
 - [ ] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
 - [ ] Full failover tests on battery (README, "Testing the failover"), incl. simulated radio loss.
 - [ ] Check that unpowered E2 = relay off.

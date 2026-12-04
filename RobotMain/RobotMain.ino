@@ -697,6 +697,33 @@ void handleStatus() {
   server.send(200, "application/json", json);
 }
 
+// ---- Wi-Fi ----------------------------------------------------------------------
+const int WIFI_START_ATTEMPTS = 3;
+
+// E1: soft AP for the web page. E2: station mode, no network of its own.
+// Both receive ESP-NOW on RADIO_CHANNEL. Once E1 booted with the radio deaf
+// (the gamepads got no acknowledgement until a reset), so the result is
+// checked and retried, and a failure shows on the LED and serial output.
+bool startWifi() {
+  for (int attempt = 1; attempt <= WIFI_START_ATTEMPTS; attempt++) {
+    bool started;
+    if (isPrimary) {
+      started = WiFi.mode(WIFI_AP) && WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, RADIO_CHANNEL);
+    } else {
+      started = WiFi.mode(WIFI_STA) && WiFi.setChannel(RADIO_CHANNEL) == ESP_OK;
+    }
+    uint8_t channel = 0;
+    wifi_second_chan_t secondary;
+    esp_wifi_get_channel(&channel, &secondary);
+    if (started && channel == RADIO_CHANNEL) return true;
+    Serial.printf("Wi-Fi start failed (attempt %d of %d): %s, channel %u\n", attempt,
+                  WIFI_START_ATTEMPTS, started ? "started" : "not started", channel);
+    WiFi.mode(WIFI_OFF);
+    delay(200);
+  }
+  return false;
+}
+
 // ---- Setup / loop -------------------------------------------------------------
 void setup() {
   // Motor pins low and the relay off before anything else. (A pin made an
@@ -728,15 +755,7 @@ void setup() {
 
   Serial1.begin(LINK_BAUD, SERIAL_8N1, LINK_RX_PIN, LINK_TX_PIN);
 
-  // E1: soft AP for the web page. E2: station mode, no network of its own.
-  // Both receive ESP-NOW on RADIO_CHANNEL.
-  if (isPrimary) {
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, RADIO_CHANNEL);
-  } else {
-    WiFi.mode(WIFI_STA);
-    WiFi.setChannel(RADIO_CHANNEL);
-  }
+  if (!startWifi()) radioFailed = true;  // Red LED; E2 takes over if E1 hears no gamepad.
   esp_wifi_set_ps(WIFI_PS_NONE);
 
   bool queuesReady = true;
@@ -753,8 +772,15 @@ void setup() {
   }
   // The gamepad sends to this address: PRIMARY_RADIO_MAC / STANDBY_RADIO_MAC
   // in RobotProtocol.h must match.
-  Serial.printf("Radio MAC (gamepad sends here): %s\n",
-                isPrimary ? WiFi.softAPmacAddress().c_str() : WiFi.macAddress().c_str());
+  String radioMac = isPrimary ? WiFi.softAPmacAddress() : WiFi.macAddress();
+  const uint8_t *expected = isPrimary ? PRIMARY_RADIO_MAC : STANDBY_RADIO_MAC;
+  char expectedText[18];
+  snprintf(expectedText, sizeof(expectedText), "%02X:%02X:%02X:%02X:%02X:%02X", expected[0],
+           expected[1], expected[2], expected[3], expected[4], expected[5]);
+  Serial.printf("Radio MAC (gamepad sends here): %s%s\n", radioMac.c_str(),
+                radioMac.equalsIgnoreCase(expectedText)
+                    ? ""
+                    : " - does NOT match RobotProtocol.h, the gamepads can't reach this board");
 
   // Restart the board if controlTask hangs. Only controlTask is watched: loop()
   // can legitimately block for seconds in the web server.

@@ -13,9 +13,7 @@ const uint8_t JOYSTICK_Y_PIN = 1;
 // STANDBY_RADIO_MAC in RobotProtocol.h), so either can drive if the other
 // fails. Each controller's radio confirms its copy, and the send callback
 // tells us which ones are receiving. A link counts as lost if no packet was
-// confirmed for this long (one is sent every 30 ms).
-const unsigned long LINK_TIMEOUT_MS = 300;
-const unsigned long NO_LINK_BLINK_MS = 250;
+// confirmed for LINK_TIMEOUT_MS (one is sent every SEND_INTERVAL_MS).
 // Readings at the ends of each axis, measured with JoystickCalibration
 // (joystick powered from 3V3), one row per gamepad in GAMEPAD_MACS order. The
 // board picks its row by MAC at boot, so G1 and G2 run the same firmware.
@@ -41,15 +39,20 @@ const int FULL_SCALE_PERCENT = 95;
 const int CENTER_SAMPLES = 20;
 const int CENTER_MAX_NOISE = 100;       // Max - min of the samples; at rest ~20-45.
 const int CENTER_EDGE_MARGIN_PERCENT = 30;  // Center must be >30 % away from both ends.
-const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
 // If ESP-NOW won't start, retry a few times, then restart the board.
 const int RADIO_START_ATTEMPTS = 3;
-const unsigned long RADIO_RETRY_DELAY_MS = 500;
-const unsigned long RADIO_FAILED_RESTART_MS = 5000;  // Red LED this long, then restart.
+
+// ---- Timing -----------------------------------------------------------------
 const unsigned long SAMPLE_INTERVAL_MS = 10;
 const unsigned long SEND_INTERVAL_MS = 30;
-const unsigned long STATUS_PRINT_MS = 2000;
 const unsigned long SEND_CALLBACK_TIMEOUT_MS = 100;  // Resend if no send callback.
+const unsigned long LINK_TIMEOUT_MS = 300;
+const unsigned long NO_LINK_BLINK_MS = 250;
+const unsigned long STATUS_PRINT_MS = 2000;
+const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
+const unsigned long CENTER_RETRY_MS = 900;  // Plus the sampling: about one message per second.
+const unsigned long RADIO_RETRY_DELAY_MS = 500;
+const unsigned long RADIO_FAILED_RESTART_MS = 5000;  // Red LED this long, then restart.
 
 bool radioReady = false;
 volatile uint8_t pendingSends = 0;  // Send confirmations still expected.
@@ -258,7 +261,7 @@ void setup() {
   // Yellow until the stick is at rest. Nothing is sent before that, so the
   // car stays stopped.
   setLed(LED_LEVEL, LED_LEVEL * 2 / 3, 0);
-  while (!tryCalibrateCenter()) delay(900);  // About one message per second.
+  while (!tryCalibrateCenter()) delay(CENTER_RETRY_MS);
   Serial.printf("Stick center: X=%d Y=%d\n", centerX, centerY);
 
   WiFi.mode(WIFI_STA);

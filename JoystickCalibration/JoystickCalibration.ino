@@ -26,6 +26,7 @@ const int MAX_CENTER_NOISE = 150;      // Max - min while released; above = stic
 const int MIN_DIRECTION_TRAVEL = 600;  // A push must move at least this far from center.
 const unsigned long RANGE_PRINT_MS = 1000;
 const unsigned long BUTTON_DEBOUNCE_MS = 25;
+const unsigned long STARTUP_SERIAL_WAIT_MS = 3000;
 
 enum Step { CENTER, RANGE, FORWARD, RIGHT, DONE };
 Step step = CENTER;
@@ -196,7 +197,7 @@ void setup() {
   Serial.begin(115200);
   // Give the serial monitor time to connect so the first prompt is not lost.
   unsigned long start = millis();
-  while (!Serial && millis() - start < 3000) delay(10);
+  while (!Serial && millis() - start < STARTUP_SERIAL_WAIT_MS) delay(10);
 
   pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
   analogReadResolution(12);

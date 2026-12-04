@@ -78,7 +78,7 @@ Two controllers on the car; the standby takes over when the active one fails or 
 - [x] ⚪ **Remove the redundant timeout.** `MOTOR_TIMEOUT_MS` is now the 500 ms timeout enforced by `driveTask()`.
 - [ ] ⚪ **Bundle the motor state.** The wheel ramps are already a struct (`WheelRamp`); the four pin constants, the per-wheel direction and `setWheel()` could join them in one `Wheel` struct.
 - [x] ⚪ **Move the web page out of the `.ino`.** Put the HTML in a `web_page.h` (still `static const char[]`) so `RobotMain.ino` holds only logic.
-- [ ] ⚪ **Name the timing constants consistently.** Use a `_MS` suffix everywhere and group all timing constants at the top of each file.
+- [x] ⚪ **Name the timing constants consistently.** All use `_MS` and sit in a "Timing" block at the top of each sketch (battery timings stay with the battery code); the LED blink rates and the calibration retry are named constants now.
 - [ ] ⚪ **Move the Wi-Fi name and password into a `config.h`**, with a committed `config.example.h`, if the repository will ever be public.
 
 ## 4. Tooling

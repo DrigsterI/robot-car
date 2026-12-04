@@ -26,13 +26,6 @@
 
 const char *WIFI_NAME = "Robot-Car";
 const char *WIFI_PASSWORD = "robotcar123";
-// Only packets from GAMEPAD_MACS (RobotProtocol.h) are accepted. The car logs
-// the MAC of every rejected sender, to make a replacement gamepad easy to add.
-const unsigned long REJECTED_LOG_INTERVAL_MS = 5000;
-const unsigned long STATUS_INTERVAL_MS = 2000;
-const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
-const unsigned long REMOTE_TIMEOUT_MS = 450;  // No packet for this long: gamepad lost.
-const unsigned long WEB_TIMEOUT_MS = 500;
 
 // ---- Pins -------------------------------------------------------------------
 // TB6612FNG (one per controller): PWMA/PWMB and VCC to that ESP's 3V3, VM to
@@ -68,7 +61,10 @@ const uint8_t LINK_RX_PIN = 11;
 const uint32_t LINK_BAUD = 115200;
 
 // ---- Timing -----------------------------------------------------------------
+// Battery timings are with the battery code below.
 const unsigned long CONTROL_PERIOD_MS = 10;
+const unsigned long REMOTE_TIMEOUT_MS = 450;  // No gamepad packet for this long: gamepad lost.
+const unsigned long WEB_TIMEOUT_MS = 500;     // No web command for this long: web stops.
 // Backstop: the motors stop if the command they follow is older than this.
 const unsigned long MOTOR_TIMEOUT_MS = 500;
 // A wheel that changes direction coasts this long first, to avoid the current
@@ -83,6 +79,17 @@ const unsigned long TAKEOVER_CONFIRM_MS = 100;  // A switch condition must hold 
 const unsigned long SWITCH_HOLD_MS = 1000;      // Minimum time between relay switches.
 // Restart the board if controlTask stops running for this long.
 const uint32_t WATCHDOG_TIMEOUT_MS = 1000;
+const unsigned long STATUS_INTERVAL_MS = 2000;
+const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
+// Only packets from GAMEPAD_MACS (RobotProtocol.h) are accepted. The car logs
+// the MAC of every rejected sender (at most this often), to make a replacement
+// gamepad easy to add.
+const unsigned long REJECTED_LOG_INTERVAL_MS = 5000;
+// Status LED patterns.
+const unsigned long SAFETY_STOP_LED_MS = 1000;   // Magenta this long after a safety stop.
+const unsigned long BATTERY_EMPTY_BLINK_MS = 250;
+const unsigned long BATTERY_LOW_FLICKER_PERIOD_MS = 1000;  // Off for ..._OFF_MS of each period.
+const unsigned long BATTERY_LOW_FLICKER_OFF_MS = 200;
 
 // Declared before the first function: the Arduino build adds function
 // prototypes there, and setBatteryState() needs this type.
@@ -111,7 +118,6 @@ volatile uint32_t takeoverCount = 0;
 bool radioFailed = false;
 bool controlTaskFailed = false;
 unsigned long lastSafetyStopMs = 0;
-const unsigned long SAFETY_STOP_LED_MS = 1000;
 
 // ---- Battery ----------------------------------------------------------------
 // 2S pack through a divider: battery + -> 10 k -> GPIO0 -> 3.3 k -> GND.
@@ -219,7 +225,7 @@ void updateStatusLed() {
   unsigned long now = millis();
   uint8_t r, g, b;
   if (batteryEmpty) {
-    bool on = (now / 250) % 2 == 0;
+    bool on = (now / BATTERY_EMPTY_BLINK_MS) % 2 == 0;
     r = on ? LED_LEVEL : 0; g = 0; b = 0;
   }
   else if (radioFailed || controlTaskFailed) { r = LED_LEVEL; g = 0; b = 0; }
@@ -230,7 +236,10 @@ void updateStatusLed() {
   else if (webInControl) { r = 0; g = 0; b = LED_LEVEL; }
   else if (remoteActive) { r = 0; g = LED_LEVEL; b = 0; }
   else { r = LED_LEVEL; g = LED_LEVEL * 2 / 3; b = 0; }
-  if (batteryState == BATTERY_LOW && now % 1000 < 200) r = g = b = 0;
+  if (batteryState == BATTERY_LOW &&
+      now % BATTERY_LOW_FLICKER_PERIOD_MS < BATTERY_LOW_FLICKER_OFF_MS) {
+    r = g = b = 0;
+  }
   setLed(r, g, b);
 }
 

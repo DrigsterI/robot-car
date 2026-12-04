@@ -1,4 +1,4 @@
-// JoystickCalibration: flash this to the handheld (G1) instead of
+// JoystickCalibration: flash this to a gamepad (G1 or G2) instead of
 // HandheldGamepad to measure the joystick and get suggested settings.
 //
 // Open the serial monitor at 115200 baud and follow the prompts.
@@ -9,23 +9,21 @@
 // Steps: 1. center (let go)          2. range (circle the stick)
 //        3. hold forward             4. hold right       -> results
 //
-// Afterwards, flash HandheldGamepad again and copy the suggested values into it.
+// Afterwards, copy the suggested row into that gamepad's entry of STICK_RANGES
+// in HandheldGamepad.ino and flash HandheldGamepad again.
 
 // Same wiring as HandheldGamepad.
 const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
 const uint8_t BOOT_BUTTON_PIN = 9;  // Built-in BOOT button on the ESP32-C6 board.
 
-// The values HandheldGamepad currently uses, for comparison.
-const int CURRENT_MOVE_PERCENT = 45;
-const int CURRENT_RELEASE_PERCENT = 25;
+// HandheldGamepad's dead zone (% of the travel), to check it against the noise.
+const int CURRENT_DEADZONE_PERCENT = 12;
 
 const int CENTER_SAMPLES = 200;        // Over about 1 s.
 const int DIRECTION_SAMPLES = 40;      // Over about 0.2 s.
 const int MAX_CENTER_NOISE = 150;      // Max - min while released; above = stick moved.
 const int MIN_DIRECTION_TRAVEL = 600;  // A push must move at least this far from center.
-const int SUGGESTED_MOVE_PERCENT = 45;     // Of the travel from center to the end.
-const int SUGGESTED_RELEASE_PERCENT = 25;
 const unsigned long RANGE_PRINT_MS = 1000;
 const unsigned long BUTTON_DEBOUNCE_MS = 25;
 
@@ -147,10 +145,8 @@ void printResults() {
   int shortest = min(min(travelLowX, travelHighX), min(travelLowY, travelHighY));
   int noise = max(noiseX, noiseY);
 
-  // The release threshold must stay well above the noise at rest.
+  // The dead zone must stay well above the noise at rest (3x margin).
   int noisePercent = (noise * 3 * 100 + shortest - 1) / shortest;
-  int release = max(SUGGESTED_RELEASE_PERCENT, noisePercent);
-  int move = max(SUGGESTED_MOVE_PERCENT, release + 15);
 
   Serial.println();
   Serial.println("================ RESULTS ================");
@@ -180,21 +176,17 @@ void printResults() {
     if (abs(forwardDx) > abs(forwardDy)) {
       Serial.println("- The axes are swapped: exchange JOYSTICK_X_PIN and JOYSTICK_Y_PIN.");
     } else {
-      if (!forwardOk) Serial.println("- Forward/backward is inverted: swap commands 1 and 2 in getCommand().");
-      if (!rightOk) Serial.println("- Left/right is inverted: swap commands 3 and 4 in getCommand().");
+      if (!forwardOk) Serial.println("- Forward/backward is inverted: flip the sign of throttle in updateJoystick().");
+      if (!rightOk) Serial.println("- Left/right is inverted: flip the sign of steering in updateJoystick().");
     }
   }
 
   Serial.println();
-  Serial.printf("Current settings: MOVE_PERCENT=%d RELEASE_PERCENT=%d\n",
-                CURRENT_MOVE_PERCENT, CURRENT_RELEASE_PERCENT);
-  Serial.println("Suggested for HandheldGamepad.ino:");
-  Serial.printf("  const int JOYSTICK_X_MIN = %d;\n", minX);
-  Serial.printf("  const int JOYSTICK_X_MAX = %d;\n", maxX);
-  Serial.printf("  const int JOYSTICK_Y_MIN = %d;\n", minY);
-  Serial.printf("  const int JOYSTICK_Y_MAX = %d;\n", maxY);
-  Serial.printf("  const int MOVE_PERCENT = %d;\n", move);
-  Serial.printf("  const int RELEASE_PERCENT = %d;\n", release);
+  Serial.printf("Noise x3 = %d %% of the shortest travel; DEADZONE_PERCENT is %d %%: %s\n",
+                noisePercent, CURRENT_DEADZONE_PERCENT,
+                noisePercent < CURRENT_DEADZONE_PERCENT ? "OK" : "raise DEADZONE_PERCENT");
+  Serial.println("Suggested row for this gamepad in STICK_RANGES (HandheldGamepad.ino):");
+  Serial.printf("    {%d, %d, %d, %d},  // xMin, xMax, yMin, yMax\n", minX, maxX, minY, maxY);
   Serial.println("=========================================");
   Serial.println();
   Serial.println("Press BOOT to calibrate again.");

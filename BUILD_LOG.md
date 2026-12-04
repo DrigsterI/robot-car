@@ -45,16 +45,16 @@ The design itself is in the README; this file records the state of the real car.
 
 ### Open
 
-- [ ] Measure 5V ↔ GND on E1 again (unpowered, 200 Ω range) now that the wrong wire is gone. Expected: no short.
-- [ ] Check that the new buck converter outputs 5.0 V.
-- [ ] Read E2's MAC; put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`; upload E1, E2 and G1.
-- [ ] Relay on level: Keyes_SR1y documentation describes a module switched by a **HIGH** level; the firmware assumes LOW (`SELECT_RELAY_ON_LEVEL`). Check on the car (see README, "Checking the relay") and change the constant if needed. With the wrong level the logic is inverted: driver 2 is enabled while E1 drives.
-- [ ] Check which relay terminal is NC (driver 1) and which is NO (driver 2).
-- [ ] With power: exactly one STBY at about 3 V, the other at 0 V; they swap on takeover.
-- [ ] Check the UART link: `Link to E2 OK` / `Link to E1 OK` in the serial output.
-- [ ] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
-- [ ] Failover tests (README, "Testing the failover").
-- [ ] Battery reading: the web page showed about 6.6 V under load and about 7.8 V without load; the conditions weren't recorded. Compare with a multimeter at the same moment before changing `BATTERY_CALIBRATION`.
+- [x] Measure 5V ↔ GND on E1 again (unpowered, 200 Ω range) now that the wrong wire is gone. Expected: no short.
+- [x] Check that the new buck converter outputs 5.0 V.
+- [x] Read E2's MAC; put it in `RobotProtocol.h` (`STANDBY_RADIO_MAC`) and `tools/boards.sh`; upload E1, E2 and G1.
+- [x] Relay on level: Keyes_SR1y documentation describes a module switched by a **HIGH** level; the firmware assumes LOW (`SELECT_RELAY_ON_LEVEL`). Check on the car (see README, "Checking the relay") and change the constant if needed. With the wrong level the logic is inverted: driver 2 is enabled while E1 drives.
+- [x] Check which relay terminal is NC (driver 1) and which is NO (driver 2).
+- [x] With power: exactly one STBY at about 3 V, the other at 0 V; they swap on takeover.
+- [x] Check the UART link: `Link to E2 OK` / `Link to E1 OK` in the serial output.
+- [x] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
+- [x] Failover tests (README, "Testing the failover").
+- [ ] Battery reading (still open, see TODO 0): the web page showed about 6.6 V under load and about 7.8 V without load; the conditions weren't recorded. Compare with a multimeter at the same moment before changing `BATTERY_CALIBRATION`.
 
 ---
 
@@ -100,9 +100,7 @@ The design itself is in the README; this file records the state of the real car.
 - [x] Check that unpowered E2 = relay off.
 - [x] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
 - [x] VM stays on the battery; README updated.
-- [ ] Full failover tests on battery (README, "Testing the failover"), incl. simulated radio loss.
-- [ ] Check that unpowered E2 = relay off.
-- [ ] Then the steps from 2026-12-03 "Open": 5V ↔ GND check, relay check, UART link, driver 2 outputs, failover tests.
+- [x] Full failover tests on battery (README, "Testing the failover"), incl. simulated radio loss.
 
 ### On battery
 
@@ -110,3 +108,11 @@ The design itself is in the README; this file records the state of the real car.
 - Tested on battery (no USB, both 5V on the rail): normal driving with the gamepad; E1 fails while driving → E2 takes over and the car keeps responding, wheels turn the same way; multimeter: exactly one STBY high in each state.
 - **E1 loses the gamepad while driving** (test build `-DIGNORE_GAMEPAD_AFTER_MS=60000`, then RST on E2 so E1 drives): at uptime 60 s E1 printed `Gamepad signal lost`, stopped, and E2 took over (`driver=E2 peer=active,gamepad`). Normal build back on E1. The first try with 10 s didn't count: E2 had already taken over while E1 was being flashed.
 - **Battery reading under load:** 7.6 V standing, **6.3–6.8 V while the motors run**, flapping between `low` and `ok`. The cutoff (6.4 V for 3 s, latched, also stops E2 via the link) could trigger on a long drive. Not yet checked with a multimeter under load.
+
+---
+
+## 2026-12-04: proportional driving, backup gamepad G2
+
+- **Proportional driving:** the gamepad sends throttle + steering; the car PWMs the TB6612 direction inputs (no rewiring) and mixes them, so it can turn while driving. Tested on the car with the wheels lifted.
+- **G2** (`20:6e:f1:08:66:b4`, the unknown board seen on 2026-12-03) flashed with `HandheldGamepad`. Calibrated: center X=1572 Y=1664, range X 0..3254, Y 0..3256, orientation OK.
+- **Gamepad failover:** G1 unplugged → `Gamepad G2 in control`, the car follows G2. G1 back → G2 keeps control (sticky; at first G1 got control back after 1 s, changed on request).

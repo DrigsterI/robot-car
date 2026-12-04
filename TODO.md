@@ -6,9 +6,9 @@ Legend: 🔴 safety / bug · 🟡 improvement · ⚪ cleanup
 
 ---
 
-## 0. Main assignment: redundant control (current focus)
+## 0. Main assignment: redundant control (done)
 
-One joystick remote, two controllers on the car; the standby takes over when the active one fails or loses communication; the two motor drivers are never enabled at the same time. Design: README, "Redundancy and failover". **The optional items below are paused.**
+Two controllers on the car; the standby takes over when the active one fails or loses communication; the two motor drivers are never enabled at the same time. Extended with a backup gamepad (G2). Design: README, "Redundancy and failover". All failover tests passed on battery on 2026-12-04.
 
 - [x] Firmware: role from MAC, E1↔E2 UART link, takeover/handback logic, relay control on E2, control task with 1 s watchdog
 - [x] Gamepad sends to both controllers and reports each link
@@ -29,6 +29,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] Connect driver 2's outputs to the motors, only after the relay check
 - [x] Failover on battery: normal driving, E1 fails while driving → E2 takes over, only one STBY high in each state (2026-12-04)
 - [x] Failover test 5 (README): E1 loses the gamepad while driving → E2 takes over (test build with 60 s; normal build back on E1)
+- [x] Backup gamepad G2: takes over when G1 fails and keeps control; own stick calibration (`STICK_RANGES`). Tested by unplugging G1
 - [ ] Battery reading sags to ≈ 6.3 V under motor load, below the 6.4 V cutoff: check with a multimeter under load before a long drive (see 2.3)
 
 ---
@@ -42,12 +43,12 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] 🔴 **Instant reversal.** The web page can switch straight from forward to backward (hold W, press S) without stopping in between. The gamepad already stops first. Instant reversal causes a big current spike, which can reset E1.
   *Fix:* in the car's firmware, stop the motors for about 50 ms before any change of direction, so it works for every input.
 - [x] 🟡 **Any gamepad can take over.** The car accepts packets from any sender. Two gamepads, or anyone sending the same packet format, would take turns controlling it, and a different gamepad resets the relay press count.
-  *Fix:* lock onto the first sender's MAC address (`info->src_addr`) until it times out, or pair with a fixed MAC address. **Done:** fixed MAC (`GAMEPAD_MAC`).
+  *Fix:* lock onto the first sender's MAC address (`info->src_addr`) until it times out, or pair with a fixed MAC address. **Done:** fixed MACs (`GAMEPAD_MACS`, G1 and G2).
 - [x] 🟡 **The gamepad assumes its calibration worked.** If the stick is pushed during boot, the center is wrong and the car may drive as soon as the gamepad starts.
   *Fix:* don't compare against 2048. This stick rests at about X=2553, Y=2522, roughly 500 above the ideal center. Instead, check that the 20 calibration readings are steady (max − min below ~100), and repeat the calibration until they are. Optionally also reject a center outside a wide range such as 1500–3200. **Done:** requires steady readings in the middle 40 % of each axis; tested by holding the stick forward through a reset.
 - [x] 🟡 **The gamepad gives no feedback when its radio fails to start.** If `esp_now_init()` or `add_peer` fails, `setup()` returns and the gamepad does nothing, with no sign of it except on the serial port.
   *Fix:* retry, or call `ESP.restart()` after a delay, and show the error on the LED (see 2.3). **Done:** 3 attempts, then red LED and a restart after 5 s. Test with `--build-property "compiler.cpp.extra_flags=-DSIMULATE_RADIO_FAILURE"`.
-- [ ] ⚪ **The relay pin briefly goes LOW at boot.** `pinMode(RELAY_PIN, OUTPUT)` drives the pin LOW (relay ON) for a moment before `relayOff()` runs. It only lasts microseconds, too short to pull in the relay, but the correct order is `digitalWrite(RELAY_PIN, HIGH)` **before** `pinMode(..., OUTPUT)`.
+- [x] ⚪ **The relay pin briefly goes LOW at boot.** No longer an issue: the driver-select relay switches on HIGH, so LOW at boot is "off".
 
 ## 2. Improvements to current functionality
 
@@ -55,7 +56,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] 🟡 **Show status on the page.** Add a `/status` JSON endpoint (relay state, gamepad connected, who's in control, last command) and poll it, or push it over a WebSocket. Right now the page can't show whether the relay is on or whether the car is even reachable.
 - [x] 🟡 **Show connection loss on the page.** If `fetch` fails or the status goes stale, grey out the controls and show "Disconnected".
 - [ ] 🟡 **Switch to a WebSocket** instead of a new HTTP request every 150 ms. It's lower latency, keeps messages in order and doesn't block the loop. This needs a library such as `ESPAsyncWebServer` / `AsyncTCP`, or `WebSockets` by Links2004.
-- [ ] 🟡 **Make the relay a single toggle button** that shows its current state, instead of separate ON/OFF buttons.
+- [x] ~~Make the relay a single toggle button~~ Obsolete: the relay is now the driver selector, not controlled from the page.
 - [ ] ⚪ **Keys interfere when several are held.** Releasing one key while holding another sends STOP. Track which keys are held and fall back to the one still held.
 - [ ] ⚪ **The page re-sends a command that's already active.** `start()` returns early if the command is already active, but the keyboard's auto-repeat still fires `keydown`. It's harmless, but the code could check `event.repeat`.
 
@@ -75,7 +76,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] ⚪ **Replace the magic numbers** `0..4` for commands with an `enum class Command : uint8_t { Stop, Forward, Backward, Left, Right }` shared by both sketches. `commandName()` and the web routes can then use it.
 - [x] ⚪ **One shared protocol header.** `ControlPacket`, the magic byte, the version, `RADIO_CHANNEL` and the command enum are copied in both sketches. Move them to a local library (for example `libraries/RobotProtocol/RobotProtocol.h`) and build with `arduino-cli compile --libraries libraries`. Add `static_assert(sizeof(ControlPacket) == 8)` so a change in size fails at compile time.
 - [x] ⚪ **Remove the redundant timeout.** `MOTOR_TIMEOUT_MS` is now the 500 ms timeout enforced by `driveTask()`.
-- [ ] ⚪ **Bundle the motor state.** Group the drive request state (`requestedCommand`, `requestedAtMs`, the lock) and the four pin constants into a small `Motor`/`Drive` struct so the driving code has one place to live. This also makes adding a second driver later easier.
+- [ ] ⚪ **Bundle the motor state.** The wheel ramps are already a struct (`WheelRamp`); the four pin constants, the per-wheel direction and `setWheel()` could join them in one `Wheel` struct.
 - [x] ⚪ **Move the web page out of the `.ino`.** Put the HTML in a `web_page.h` (still `static const char[]`) so `RobotMain.ino` holds only logic.
 - [ ] ⚪ **Name the timing constants consistently.** Use a `_MS` suffix everywhere and group all timing constants at the top of each file.
 - [ ] ⚪ **Move the Wi-Fi name and password into a `config.h`**, with a committed `config.example.h`, if the repository will ever be public.
@@ -89,7 +90,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 ## 5. Hardware (not code)
 
 - [ ] 🔴 Protected 18650 cells or a 2S BMS, plus a fuse and a power switch on the battery output.
-- [ ] 🔴 Set the buck converter to 5.0 V with a multimeter **before** connecting E1.
+- [x] 🔴 Set the buck converter to 5.0 V with a multimeter **before** connecting E1. (Done for the replacement buck, 2026-12-04.)
 - [ ] 🟡 ≥ 470 µF capacitor (≥ 16 V) across VM and GND near the TB6612s.
-- [ ] 🟡 Don't power E1 from USB-C and the 5 V pin at the same time while flashing.
+- [x] 🟡 Don't power a board from USB-C and the 5 V pin at the same time while flashing: take its 5V wire off the rail (README, "Power").
 - [x] ~~Pull-up resistor (10 kΩ to 5 V/VCC) on the relay IN pin~~ **Don't:** S is connected to E2 GPIO22, and ESP pins take 3.3 V max. Not needed for the Keyes_SR1y module.

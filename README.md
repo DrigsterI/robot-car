@@ -9,7 +9,7 @@ A two-wheeled robot car with **redundant control**: **two joystick remotes** and
 | **E1** | Car controller, **primary**: drives by default, hosts the web page | `RobotMain` |
 | **E2** | Car controller, **standby**: takes over when E1 fails | `RobotMain` (same firmware; the role comes from the board's MAC) |
 
-You can drive with the gamepad (ESP-NOW radio, no router needed), or from a phone/laptop on E1's own Wi-Fi network.
+You can drive with a gamepad (ESP-NOW radio, no router needed), or from a phone/laptop on E1's own Wi-Fi network.
 
 **Build status:** everything is wired and the failover tests pass on battery. Details, measurements and open steps: [`BUILD_LOG.md`](BUILD_LOG.md).
 
@@ -18,7 +18,7 @@ robot-car/
   RobotMain/RobotMain.ino              # firmware for both car controllers (E1 and E2)
   RobotMain/web_page.h                 # E1's control web page (HTML/CSS/JS)
   HandheldGamepad/HandheldGamepad.ino  # firmware for both gamepads (G1 and G2)
-  JoystickCalibration/                 # one-off tool: measures the stick, suggests thresholds
+  JoystickCalibration/                 # one-off tool: measures a stick, suggests its limits
   libraries/RobotProtocol/             # shared: channel, MACs, packet
   tools/upload.sh, tools/monitor.sh    # upload to / read from a board by name (E1, E2, G1, G2)
   .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
@@ -83,7 +83,7 @@ Each controller decides for itself, from the packets it receives:
 
 - **Control task + watchdog:** in each controller, everything that affects the motors (gamepad, link, takeover, relay, motor pins) runs in `controlTask()`, every 10 ms. A hardware watchdog restarts the board if that task stops for **1 s**. `loop()` only serves the web page and prints status, so a slow web client can't delay a takeover or a stop.
 - **The inactive controller keeps its motor pins at STOP.** Even if the relay failed, it wouldn't drive.
-- **Every stop rule still applies** on the active controller: gamepad timeout, web timeout, 100 ms pause before reversing, battery cutoff.
+- **Every stop rule still applies** on the active controller: gamepad timeout, web timeout, 100 ms coast before a wheel reverses, battery cutoff.
 
 ### Limitations
 
@@ -101,7 +101,8 @@ Each controller decides for itself, from the packets it receives:
 |---|---|
 | Stick calibration | At boot it averages 20 readings as the stick's center, but only accepts them if they're steady (max − min ≤ 100) and in the middle part of each axis (more than 30 % away from both ends). Otherwise the LED stays **yellow**, it prints "Let go of the stick" every second and retries. The radio stays off until then, so the car can't drive from a stick that was pushed during power-on. |
 | Stick reading | Reads the stick every 10 ms and takes the middle value of 3 readings to filter out noise. |
-| Proportional control | Sends **throttle** (stick forward/back) and **steering** (left/right), each −100…100. Per axis, as a percentage of the travel on that side: **0 inside 12 %** (`DEADZONE_PERCENT`), **100 from 95 %** (`FULL_SCALE_PERCENT`), linear in between. The ends are set in `JOYSTICK_X/Y_MIN/MAX`. |
+| Proportional control | Sends **throttle** (stick forward/back) and **steering** (left/right), each −100…100. Per axis, as a percentage of the travel on that side: **0 inside 12 %** (`DEADZONE_PERCENT`), **100 from 95 %** (`FULL_SCALE_PERCENT`), linear in between. The ends of each axis are in `STICK_RANGES`, one row per gamepad (see "Joystick calibration"). |
+| Identity | At boot it prints `Gamepad G1` or `G2` (by MAC) and uses that gamepad's stick limits. An unknown MAC gets a warning: the car would ignore it. |
 | Button | The stick's push button (SW) isn't used. |
 | Radio | Sends a control message every **30 ms** over ESP-NOW on Wi-Fi channel **6**, **directly to both controllers** (`PRIMARY_RADIO_MAC`, `STANDBY_RADIO_MAC`). Each controller's radio acknowledges its copy; a link counts as lost after 300 ms without acknowledgement. Serial output shows `link=E1+E2`, `E1`, `E2` or `lost`. If `STANDBY_RADIO_MAC` is all zeros, it sends to E1 only. |
 
@@ -113,7 +114,7 @@ The car mixes throttle and steering into the wheel speeds, so it can turn while 
 |---|---|
 | Role | Read from the board's base MAC at boot: `PRIMARY_BASE_MAC` = E1, anything else = E2. |
 | Wi-Fi (E1) | Creates the network **`Robot-Car`**, password **`robotcar123`**, on channel 6. E2 has no network of its own. |
-| Web control (E1) | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive. **Space** or **STOP** stops. |
+| Web control (E1) | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive (full speed; left/right turn on the spot). **Space** or **STOP** stops. |
 | Gamepad receiver | **Only accepts packets from G1's and G2's MAC addresses** (`GAMEPAD_MACS`), and ignores anything with the wrong ID byte, version or length. Rejected senders are logged at most every 5 s, with their MAC. Logs `Gamepad G2 in control` etc. when control changes. |
 | Who's in control | **The web page wins** on E1: while web commands arrive, the gamepad's movement commands are ignored. |
 | Motor control | TB6612FNG. Speed by **20 kHz PWM on the direction inputs** (AIN/BIN; PWMA/PWMB stay tied to 3V3): one input HIGH, the other PWMed, so the motor alternates between driving and braking. Any non-zero speed starts at **20 % duty** (`MOTOR_MIN_DUTY_PERCENT`, the motors don't turn below it). |
@@ -122,17 +123,17 @@ The car mixes throttle and steering into the wheel speeds, so it can turn while 
 
 #### Serial output
 
-At boot each controller waits up to 1.5 s for a serial monitor, then prints its role, its radio MAC and events (gamepad connected/lost, link OK/LOST, TAKEOVER/HANDBACK, safety stops, battery, rejected senders), plus a status line every 2 s:
+At boot each controller waits up to 1.5 s for a serial monitor, then prints its role, its radio MAC and events (G1/G2 connected/lost, which gamepad is in control, link OK/LOST, TAKEOVER/HANDBACK, safety stops, battery, rejected senders), plus a status line every 2 s:
 
 ```
-STATUS role=E1/primary driver=E1 peer=standby,gamepad control=gamepad motors=stop gamepad=connected link=400b/100f battery=7.42V(ok) takeovers=0 safetyStops=0 rejected=0 uptime=6s
+STATUS role=E1/primary driver=E1 peer=standby,gamepad control=gamepad motors=L+80/R+45 gamepad=G1 link=400b/100f battery=7.42V(ok) takeovers=0 safetyStops=0 rejected=0 uptime=6s
 ```
 
 | Field | Meaning |
 |---|---|
 | `role` | `E1/primary` or `E2/standby` |
 | `driver` | Which driver is enabled, as far as this controller knows: `E1` or `E2` |
-| `peer` | The other controller: `lost`, or `active`/`standby` plus `gamepad` if it hears the gamepad |
+| `peer` | The other controller: `lost`, or `active`/`standby` plus `gamepad` if it hears a gamepad |
 | `control` | `standby` (this controller isn't driving), `web`, `gamepad` or `none` |
 | `motors` | What this controller's motor pins do: `stop`, or the wheel speeds, e.g. `L+80/R+45` (−100…100) |
 | `gamepad` | The gamepad in control: `G1`, `G2` or `none` (see "Which gamepad drives") |
@@ -161,7 +162,7 @@ Charge the cells and restart the car to clear `empty`. If the shown voltage diff
 
 | Condition | Timeout |
 |---|---|
-| No message from the gamepad | 450 ms |
+| No message from the gamepad in control (and the other gamepad isn't heard either) | 450 ms |
 | No command from the web page (resent every 150 ms while you hold a button) | 500 ms |
 | The command being followed is too old (backstop) | 500 ms |
 
@@ -211,7 +212,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | 3 | `steering` | −100…100 (signed), + = right |
 | 4–7 | `senderSession` | Random, new at every gamepad boot |
 
-**E1 ↔ E2 link** (4 bytes every 20 ms, 115200 baud): `0xC3`, flags (`1` = hears the gamepad, `2` = active, `4` = battery empty), sequence number, check byte (`0xC3 ^ flags ^ seq ^ 0x5A`). Bad frames, for example the boot messages the ESP32 ROM prints on the same pins, are skipped.
+**E1 ↔ E2 link** (4 bytes every 20 ms, 115200 baud): `0xC3`, flags (`1` = hears the gamepad, `2` = active, `4` = battery empty), sequence number, check byte (`0xC3 ^ flags ^ seq ^ 0x5A`). Bad frames (for example noise while a board boots) are skipped.
 
 ---
 
@@ -268,7 +269,7 @@ Battery − ─── Buck GND ─── E1/E2 GND ─── driver GNDs ──�
 ```
 
 - **Tune the buck converter to 5.0 V with a multimeter before connecting anything.**
-- **Never power a board from USB-C and the 5 V pin at the same time** unless it has a protection diode. Disconnect the battery while flashing.
+- **Never power a board from USB-C and the 5 V pin at the same time.** While a car board is on USB, **take its 5V wire off the rail**: otherwise the laptop powers the whole rail (the other ESP, the relay) through that board, and it browns out and drops off USB. Put the wire back before running on battery.
 - **The cells have no protection.** Use protected cells or a 2S BMS, and charge externally. Don't let a cell drop below about 3.0 V.
 - **Add a capacitor across the drivers' VM and GND** (≥ 470 µF, rated ≥ 16 V). Motor start-up spikes pull the battery down and can reset the ESPs through the buck.
 - The battery divider draws about 0.6 mA all the time; a power switch on the battery stops that.
@@ -309,7 +310,7 @@ Both are wired the same.
 |---|---|---|
 | GPIO0 | Joystick **VRX** | Analog input |
 | GPIO1 | Joystick **VRY** | Analog input |
-| GPIO10 | Joystick **SW** | Internal pull-up. Don't use GPIO8 (LED, boot strapping) or GPIO12/13 (USB). |
+| GPIO10 | Joystick **SW** | Wired, but not used by the firmware. Don't use GPIO8 (LED, boot strapping) or GPIO12/13 (USB). |
 | 3V3 / GND | Joystick **+5V/VCC** and **GND** | **Must be 3V3, not 5V.** |
 | GPIO8 | Built-in RGB LED | Status LED |
 | GPIO9 | Board's **BOOT** button | Only used by `JoystickCalibration` |
@@ -319,7 +320,7 @@ Both are wired the same.
 
 ## Checking the relay
 
-Do this after E2 is flashed and **before** connecting driver 2's outputs to the motors. Battery in, gamepad on, E1 driving normally (E1 green, E2 dim white). Measure STBY of each driver against GND (20 V range).
+Do this after E2 is flashed and **before** connecting driver 2's outputs to the motors. Battery in, gamepad on, E1 driving normally (E1 green, E2 dim white). **Check E2's serial output first** (`driver=E1`, `peer=active,gamepad`): if the UART link isn't working, E2 has taken over and the readings below mean something else. Measure STBY of each driver against GND (20 V range).
 
 | Result | Meaning | Fix |
 |---|---|---|
@@ -343,6 +344,8 @@ Lift the wheels off the table. Watch E2 with `tools/monitor.sh E2` (look for `TA
 | 5 | **E1 loses the gamepad:** upload a test build to E1 that ignores the gamepad after 60 s: `tools/upload.sh E1 RobotMain --build-property "compiler.cpp.extra_flags=-DIGNORE_GAMEPAD_AFTER_MS=60000"`. Flashing silences E1, so E2 takes over: **press RST on E2** so E1 drives again, then hold forward. | At E1 uptime 60 s: `TAKEOVER: E2 drives (E1 lost the gamepad)`, wheels keep turning. **Upload the normal build to E1 afterwards.** |
 | 6 | **Pull one UART wire** | E2 takes over; E1 can't move the car (its driver is disabled) |
 | 7 | **Both drivers never enabled:** measure STBY of driver 1 and 2 with a multimeter in every state above | Exactly one is high (≈ 3 V), the other 0 V |
+| 8 | **G1 fails:** both gamepads on, drive with G1, then switch G1 off | Within 0.5 s the car follows G2 (`Gamepad G2 in control`). Switch G1 on again: G2 keeps control |
+| 9 | **G2 fails while in control** (G1 on) | G1 takes over |
 
 ---
 
@@ -388,7 +391,7 @@ All boards show up as "ESP32 Family Device". To see which is which without reset
 
 1. `tools/upload.sh G1 JoystickCalibration` (or `G2`), then open the serial monitor.
 2. Confirm each step with the board's **BOOT** button (not the stick's button, which moves the stick): **center** (let go), **range** (circle the stick, then BOOT), **forward** (hold), **right** (hold). Don't hold BOOT during a reset.
-3. Copy the suggested `JOYSTICK_X/Y_MIN/MAX` into **that gamepad's row of `STICK_RANGES`** in `HandheldGamepad.ino` (row order = `GAMEPAD_MACS`) and upload it again. Each gamepad picks its row by MAC at boot and prints `Gamepad G1`/`G2`. (Its `MOVE_PERCENT`/`RELEASE_PERCENT` suggestions are from the old 5-command control and no longer used.)
+3. Copy the suggested `JOYSTICK_X/Y_MIN/MAX` into **that gamepad's row of `STICK_RANGES`** in `HandheldGamepad.ino` (row order = `GAMEPAD_MACS`) and upload it again. Each gamepad picks its row by MAC at boot and prints `Gamepad G1`/`G2`. The tool prints the row ready to paste, and checks the noise against `DEADZONE_PERCENT`.
 
 Last calibrations (sticks on 3V3):
 
@@ -407,12 +410,12 @@ Last calibrations (sticks on 3V3):
 4. **Shared settings need all boards uploaded.** After changing `RobotProtocol.h` (channel, MACs, packet format), upload E1, E2, G1 and G2.
 5. **Builds need `--libraries libraries`** (the tasks and `tools/upload.sh` pass it).
 6. **Let go of the stick at power-on.** Otherwise the gamepad waits (yellow) until it's released.
-7. **To replace a board**, put its MAC into `RobotProtocol.h` (`GAMEPAD_MACS`, `PRIMARY_BASE_MAC` / `PRIMARY_RADIO_MAC`, `STANDBY_RADIO_MAC`) and `tools/boards.sh`. Each controller prints its radio MAC at boot.
+7. **To replace a board**, put its MAC into `RobotProtocol.h` (`GAMEPAD_MACS`, `PRIMARY_BASE_MAC` / `PRIMARY_RADIO_MAC`, `STANDBY_RADIO_MAC`) and `tools/boards.sh`. Each controller prints its radio MAC at boot. A new gamepad also needs its stick calibrated (`STICK_RANGES`).
 
 ### Fixed
 
 - Safety stops ran in `loop()`, which the web server can block for up to 5 s. Everything motor-related now runs in a watched control task.
 - A late "forward" could restart the car after "stop". Web requests carry a page id and counter; older ones are ignored.
-- The web page could reverse the motors instantly. There's now a 100 ms pause before any change of direction.
+- The web page could reverse the motors instantly. A wheel now coasts 100 ms before it changes direction.
 - The web page was copied onto the stack on every load. It's `static` now.
 - The gamepad stopped transmitting for good after a lost send confirmation. It retries now.

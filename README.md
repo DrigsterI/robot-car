@@ -18,7 +18,7 @@ robot-car/
   RobotMain/web_page.h                 # E1's control web page (HTML/CSS/JS)
   HandheldGamepad/HandheldGamepad.ino  # firmware for the gamepad (G1)
   JoystickCalibration/                 # one-off tool: measures the stick, suggests thresholds
-  libraries/RobotProtocol/             # shared: channel, MACs, packet, commands
+  libraries/RobotProtocol/             # shared: channel, MACs, packet
   tools/upload.sh, tools/monitor.sh    # upload to / read from a board by name (E1, E2, G1)
   .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
 ```
@@ -85,13 +85,12 @@ Switch conditions must hold for 100 ms, and the relay switches at most once per 
 | Feature | Behaviour |
 |---|---|
 | Stick calibration | At boot it averages 20 readings as the stick's center, but only accepts them if they're steady (max − min ≤ 100) and in the middle part of each axis (more than 30 % away from both ends). Otherwise the LED stays **yellow**, it prints "Let go of the stick" every second and retries. The radio stays off until then, so the car can't drive from a stick that was pushed during power-on. |
-| Direction reading | Reads the stick every 10 ms and takes the middle value of 3 readings to filter out noise. |
-| Deadzone (hysteresis) | Measured as a percentage of the stick's travel on the side it is pushed to: it starts moving at **45 %** (`MOVE_PERCENT`) and keeps moving until the stick is back under **25 %** (`RELEASE_PERCENT`). The ends are set in `JOYSTICK_X/Y_MIN/MAX`. |
-| Debounce | A new direction must be read 4 times in a row (about 40 ms) before it counts. Switching directions always goes through STOP first. |
-| Button | The stick's push button (SW) is still read and counted, but **does nothing** at the moment: the relay is now the driver selector. |
+| Stick reading | Reads the stick every 10 ms and takes the middle value of 3 readings to filter out noise. |
+| Proportional control | Sends **throttle** (stick forward/back) and **steering** (left/right), each −100…100. Per axis, as a percentage of the travel on that side: **0 inside 12 %** (`DEADZONE_PERCENT`), **100 from 95 %** (`FULL_SCALE_PERCENT`), linear in between. The ends are set in `JOYSTICK_X/Y_MIN/MAX`. |
+| Button | The stick's push button (SW) isn't used. |
 | Radio | Sends a control message every **30 ms** over ESP-NOW on Wi-Fi channel **6**, **directly to both controllers** (`PRIMARY_RADIO_MAC`, `STANDBY_RADIO_MAC`). Each controller's radio acknowledges its copy; a link counts as lost after 300 ms without acknowledgement. Serial output shows `link=E1+E2`, `E1`, `E2` or `lost`. If `STANDBY_RADIO_MAC` is all zeros, it sends to E1 only. |
 
-Only one direction at a time; there's no diagonal driving.
+The car mixes throttle and steering into the wheel speeds, so it can turn while driving: forward + right is a right curve, steering alone turns on the spot.
 
 ### Car controllers (`RobotMain`)
 
@@ -102,7 +101,9 @@ Only one direction at a time; there's no diagonal driving.
 | Web control (E1) | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive. **Space** or **STOP** stops. |
 | Gamepad receiver | **Only accepts packets from G1's MAC address** (`GAMEPAD_MAC`), and ignores anything with the wrong ID byte, version or length. Rejected senders are logged at most every 5 s, with their MAC. |
 | Who's in control | **The web page wins** on E1: while web commands arrive, the gamepad's movement commands are ignored. |
-| Motor control | TB6612FNG. Full speed only. To stop, it switches the motors off and lets the wheels coast. Every change of direction first coasts for 100 ms, so the motors never reverse instantly. |
+| Motor control | TB6612FNG. Speed by **20 kHz PWM on the direction inputs** (AIN/BIN; PWMA/PWMB stay tied to 3V3): one input HIGH, the other PWMed, so the motor alternates between driving and braking. Any non-zero speed starts at **20 % duty** (`MOTOR_MIN_DUTY_PERCENT`, the motors don't turn below it). |
+| Mixing | Left = throttle + steering, right = throttle − steering. If one wheel would need more than 100 %, both are scaled down together. |
+| Ramps | Each wheel speeds up from 0 to full in **250 ms** (`WHEEL_ACCEL_MS`) and slows down at once. A wheel that changes direction first coasts for **100 ms**, so it never reverses instantly. Stopped = both inputs LOW (coast). |
 
 #### Serial output
 
@@ -118,7 +119,7 @@ STATUS role=E1/primary driver=E1 peer=standby,gamepad control=gamepad motors=sto
 | `driver` | Which driver is enabled, as far as this controller knows: `E1` or `E2` |
 | `peer` | The other controller: `lost`, or `active`/`standby` plus `gamepad` if it hears the gamepad |
 | `control` | `standby` (this controller isn't driving), `web`, `gamepad` or `none` |
-| `motors` | What this controller's motor pins do: `stop`, `forward`, `backward`, `left`, `right` |
+| `motors` | What this controller's motor pins do: `stop`, or the wheel speeds, e.g. `L+80/R+45` (−100…100) |
 | `gamepad` | `connected` if packets from G1 arrived in the last 450 ms |
 | `link` | Link bytes / valid frames received from the other controller since boot. `0b` = nothing arrives (wire or pin); bytes without frames = garbled |
 | `battery` | Voltage and state: `none`, `ok`, `low` or `empty` |
@@ -178,22 +179,21 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | Gamepad (G1) | Meaning |
 |---|---|
 | 🟢 Green | At least one controller receiving, stick centered |
-| 🩵 Cyan | At least one controller receiving a drive command |
+| 🩵 Cyan | At least one controller receiving, stick pushed |
 | 🟡 Blinking yellow | **No link:** no controller has acknowledged a packet for 300 ms |
 | 🟡 Steady yellow | At power-on: waiting for the stick to be released |
-| ⚪ White flash | Button pressed (currently no function) |
 | 🔴 Red | Radio failed to start after 3 attempts; restarts itself after 5 s |
 
 ### Message formats
 
-**Gamepad → controllers** (8 bytes, `ControlPacket` in `libraries/RobotProtocol/RobotProtocol.h`, which also holds the channel, all MAC addresses and the `Command` enum). A `static_assert` stops the build if the size changes; when you change the layout, increase `PACKET_VERSION` and upload **all** boards.
+**Gamepad → controllers** (8 bytes, `ControlPacket` in `libraries/RobotProtocol/RobotProtocol.h`, which also holds the channel and all MAC addresses). A `static_assert` stops the build if the size changes; when you change the layout, increase `PACKET_VERSION` and upload **all** boards.
 
 | Byte(s) | Field | Value |
 |---|---|---|
 | 0 | `magic` | `0xA5` |
-| 1 | `version` | `2` |
-| 2 | `command` | `CMD_STOP` 0, `CMD_FORWARD` 1, `CMD_BACKWARD` 2, `CMD_LEFT` 3, `CMD_RIGHT` 4 |
-| 3 | `relayPressCount` | Button presses (currently unused) |
+| 1 | `version` | `3` |
+| 2 | `throttle` | −100…100 (signed), + = forward |
+| 3 | `steering` | −100…100 (signed), + = right |
 | 4–7 | `senderSession` | Random, new at every gamepad boot |
 
 **E1 ↔ E2 link** (4 bytes every 20 ms, 115200 baud): `0xC3`, flags (`1` = hears the gamepad, `2` = active, `4` = battery empty), sequence number, check byte (`0xC3 ^ flags ^ seq ^ 0x5A`). Bad frames, for example the boot messages the ESP32 ROM prints on the same pins, are skipped.
@@ -216,7 +216,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | GPIO16/17 (label TX/RX) | – (leave unconnected) | – (leave unconnected) | Driven by the on-board CH343; unusable for the link |
 | GPIO0 | Battery divider | – | Battery voltage ÷ 4.03 |
 | GPIO8 | Built-in RGB LED | Built-in RGB LED | Status LED |
-| 3V3 | Driver 1 **VCC**, **PWMA**, **PWMB** | Driver 2 **VCC**, **PWMA**, **PWMB** | Each driver from its own controller |
+| 3V3 | Driver 1 **VCC**, **PWMA**, **PWMB** | Driver 2 **VCC**, **PWMA**, **PWMB** | Each driver from its own controller. Speed is PWMed on GPIO18–21 |
 | 5V / GND | Buck 5 V / GND | Buck 5 V / GND | **All grounds common** |
 
 **Both controllers must be wired identically** (GPIO18–21 to the same driver inputs). Otherwise a wheel turns the other way after a takeover.
@@ -370,7 +370,7 @@ All boards show up as "ESP32 Family Device". To see which is which without reset
 
 1. `tools/upload.sh G1 JoystickCalibration`, then open the serial monitor.
 2. Confirm each step with the board's **BOOT** button (not the stick's button, which moves the stick): **center** (let go), **range** (circle the stick, then BOOT), **forward** (hold), **right** (hold). Don't hold BOOT during a reset.
-3. Copy the suggested `JOYSTICK_X/Y_MIN/MAX`, `MOVE_PERCENT` and `RELEASE_PERCENT` into `HandheldGamepad.ino` and upload it again.
+3. Copy the suggested `JOYSTICK_X/Y_MIN/MAX` into `HandheldGamepad.ino` and upload it again. (Its `MOVE_PERCENT`/`RELEASE_PERCENT` suggestions are from the old 5-command control and no longer used.)
 
 Last calibration (stick on 3V3): center X=1619 Y=1598, noise 20/44, range X 0..3303 and Y 0..3307, orientation OK.
 
@@ -380,7 +380,7 @@ Last calibration (stick on 3V3): center X=1619 Y=1598, noise 20/44, range X 0..3
 
 1. **The right motor is wired reversed.** `RIGHT_MOTOR_DIRECTION = -1` makes up for it, on both controllers. Both drivers must be wired with the same polarity.
 2. **Weak authentication.** Only G1's MAC is accepted, but a MAC can be faked. Anyone with the Wi-Fi password can use the web page.
-3. **Full speed only.** PWMA/PWMB are tied to 3V3.
+3. **PWM on the direction inputs.** PWMA/PWMB are tied to 3V3, so speed is set on AIN/BIN instead. It works, but wiring PWMA/PWMB to GPIOs would allow the usual TB6612 PWM.
 4. **Shared settings need all boards uploaded.** After changing `RobotProtocol.h` (channel, MACs, packet format), upload E1, E2 and G1.
 5. **Builds need `--libraries libraries`** (the tasks and `tools/upload.sh` pass it).
 6. **Let go of the stick at power-on.** Otherwise the gamepad waits (yellow) until it's released.

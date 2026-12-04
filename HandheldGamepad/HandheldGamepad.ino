@@ -5,12 +5,9 @@
 
 // VRX=GPIO0, VRY=GPIO1. Joystick power must be 3V3, never 5V: on 5V the stick
 // outputs more than the ESP32's pins can take.
-// Joystick SW (press the stick down) goes to GPIO10 and toggles the relay.
-// Not GPIO8: that is the built-in RGB LED and a boot strapping pin.
-// Not GPIO12/13: those are the built-in USB's data lines.
+// The stick's push button (SW) isn't used.
 const uint8_t JOYSTICK_X_PIN = 0;
 const uint8_t JOYSTICK_Y_PIN = 1;
-const uint8_t BUTTON_PIN = 10;
 // Every packet goes directly to both car controllers (PRIMARY_RADIO_MAC and
 // STANDBY_RADIO_MAC in RobotProtocol.h), so either can drive if the other
 // fails. Each controller's radio confirms its copy, and the send callback
@@ -20,14 +17,17 @@ const unsigned long LINK_TIMEOUT_MS = 300;
 const unsigned long NO_LINK_BLINK_MS = 250;
 // Readings at the ends of each axis, measured with JoystickCalibration
 // (joystick powered from 3V3). The two sides of an axis don't have exactly
-// the same travel, so thresholds are a percentage of the travel on the side
-// the stick is pushed to. The center is measured at every boot.
+// the same travel, so each side is scaled separately. The center is measured
+// at every boot.
 const int JOYSTICK_X_MIN = 0;
 const int JOYSTICK_X_MAX = 3303;
 const int JOYSTICK_Y_MIN = 0;
 const int JOYSTICK_Y_MAX = 3307;
-const int MOVE_PERCENT = 45;     // Start moving at 45 % of the travel.
-const int RELEASE_PERCENT = 25;  // Keep moving until the stick is back under 25 %.
+// Stick position -> throttle/steering (-100..100), per axis, as a percentage
+// of the travel on that side: inside DEADZONE it's 0 (the stick never rests
+// exactly in the center), beyond FULL_SCALE it's 100, linear in between.
+const int DEADZONE_PERCENT = 12;
+const int FULL_SCALE_PERCENT = 95;
 // Boot calibration is only accepted when the stick is at rest: the readings
 // must be steady, and their average must lie in the middle part of each axis
 // (not pushed). Otherwise it retries, and the radio stays off until then.
@@ -40,9 +40,8 @@ const int RADIO_START_ATTEMPTS = 3;
 const unsigned long RADIO_RETRY_DELAY_MS = 500;
 const unsigned long RADIO_FAILED_RESTART_MS = 5000;  // Red LED this long, then restart.
 const unsigned long SAMPLE_INTERVAL_MS = 10;
-const uint8_t REQUIRED_SAMPLES = 4; // About 40 ms of the same direction.
 const unsigned long SEND_INTERVAL_MS = 30;
-const unsigned long BUTTON_DEBOUNCE_MS = 25;
+const unsigned long STATUS_PRINT_MS = 2000;
 const unsigned long SEND_CALLBACK_TIMEOUT_MS = 100;  // Resend if no send callback.
 
 bool radioReady = false;
@@ -53,20 +52,13 @@ volatile unsigned long lastDeliveredPrimaryMs = 0;
 volatile unsigned long lastDeliveredStandbyMs = 0;
 int centerX = 2048;
 int centerY = 2048;
-uint8_t relayPressCount = 0;
 uint32_t senderSession = 0;
-bool lastButtonReading = false;
-bool buttonPressed = false;
-unsigned long lastButtonChangeMs = 0;
 unsigned long lastSendMs = 0;
 unsigned long lastStatusMs = 0;
-unsigned long lastRelayPressMs = 0;
-const unsigned long RELAY_FLASH_MS = 150;
 
-uint8_t lastCommand = 255;
-uint8_t stableCommand = CMD_STOP;
-uint8_t candidateCommand = CMD_STOP;
-uint8_t candidateSamples = 0;
+int8_t throttle = 0;  // -100..100, + = forward
+int8_t steering = 0;  // -100..100, + = right
+bool wasMoving = false;
 unsigned long lastSampleMs = 0;
 int joystickX = 2048;
 int joystickY = 2048;
@@ -84,8 +76,6 @@ void setLed(uint8_t red, uint8_t green, uint8_t blue) {
   rgbLedWrite(RGB_BUILTIN, red, green, blue);
 }
 
-// Red = radio failed, white flash = relay button, cyan = sending a drive
-// command, green = ready with the stick centered.
 bool deliveredRecently(unsigned long delivered, unsigned long now) {
   if (delivered == 0) return false;
   return delivered >= now || now - delivered < LINK_TIMEOUT_MS;
@@ -104,18 +94,15 @@ bool standbyConfigured() {
   return false;
 }
 
-// Red = radio failed, white flash = relay button, blinking yellow = the car
-// isn't receiving, cyan = car receiving a drive command, green = car
-// receiving, stick centered.
+// Red = radio failed, blinking yellow = the car isn't receiving, cyan = car
+// receiving, stick pushed, green = car receiving, stick centered.
 void updateStatusLed(unsigned long now) {
   if (!radioReady) setLed(LED_LEVEL, 0, 0);
-  else if (lastRelayPressMs != 0 && now - lastRelayPressMs < RELAY_FLASH_MS)
-    setLed(LED_LEVEL, LED_LEVEL, LED_LEVEL);
   else if (!carLinkOk(now)) {
     bool on = (now / NO_LINK_BLINK_MS) % 2 == 0;
     setLed(on ? LED_LEVEL : 0, on ? LED_LEVEL * 2 / 3 : 0, 0);
   }
-  else if (stableCommand != CMD_STOP) setLed(0, LED_LEVEL, LED_LEVEL);
+  else if (throttle != 0 || steering != 0) setLed(0, LED_LEVEL, LED_LEVEL);
   else setLed(0, LED_LEVEL, 0);
 }
 
@@ -129,20 +116,6 @@ void onRadioSent(const esp_now_send_info_t *info, esp_now_send_status_t status) 
   if (pendingSends > 0) pendingSends = pendingSends - 1;
 }
 
-void readButton(unsigned long now) {
-  bool reading = digitalRead(BUTTON_PIN) == LOW;
-  if (reading != lastButtonReading) lastButtonChangeMs = now;
-  if (now - lastButtonChangeMs >= BUTTON_DEBOUNCE_MS && reading != buttonPressed) {
-    buttonPressed = reading;
-    if (buttonPressed) {
-      relayPressCount++;  // One count per press, not while button is held.
-      lastRelayPressMs = now;
-      Serial.println("Relay button pressed");
-    }
-  }
-  lastButtonReading = reading;
-}
-
 // -100..100: how far the stick is pushed, as a percentage of the travel
 // between the center and the end on that side.
 int deflectionPercent(int value, int center, int low, int high) {
@@ -152,15 +125,14 @@ int deflectionPercent(int value, int center, int low, int high) {
   return constrain(percent, -100, 100);
 }
 
-// Returns a Command (RobotProtocol.h) for the stick position.
-uint8_t getCommand(int x, int y, int thresholdPercent) {
-  int dx = deflectionPercent(x, centerX, JOYSTICK_X_MIN, JOYSTICK_X_MAX);
-  int dy = deflectionPercent(y, centerY, JOYSTICK_Y_MIN, JOYSTICK_Y_MAX);
-  if (dy < -thresholdPercent) return CMD_FORWARD;
-  if (dy > thresholdPercent) return CMD_BACKWARD;
-  if (dx < -thresholdPercent) return CMD_LEFT;
-  if (dx > thresholdPercent) return CMD_RIGHT;
-  return CMD_STOP;
+// Deflection -> drive value: 0 inside the dead zone, then linear up to 100.
+int8_t driveValue(int deflection) {
+  int magnitude = abs(deflection);
+  if (magnitude <= DEADZONE_PERCENT) return 0;
+  long value = (long)(magnitude - DEADZONE_PERCENT) * DRIVE_MAX /
+               (FULL_SCALE_PERCENT - DEADZONE_PERCENT);
+  value = min(value, (long)DRIVE_MAX);
+  return deflection < 0 ? -value : value;
 }
 
 int median3(int a, int b, int c) {
@@ -176,29 +148,9 @@ void updateJoystick() {
   joystickY = median3(analogRead(JOYSTICK_Y_PIN), analogRead(JOYSTICK_Y_PIN),
                       analogRead(JOYSTICK_Y_PIN));
 
-  uint8_t reading = getCommand(joystickX, joystickY, MOVE_PERCENT);
-  if (stableCommand != CMD_STOP && reading == CMD_STOP &&
-      getCommand(joystickX, joystickY, RELEASE_PERCENT) == stableCommand) {
-    reading = stableCommand;
-  }
-
-  if (reading == stableCommand) {
-    candidateSamples = 0;
-  } else if (reading == CMD_STOP) {
-    stableCommand = CMD_STOP;  // Stop immediately when stick returns to center.
-    candidateSamples = 0;
-  } else {
-    stableCommand = CMD_STOP;  // Stop before changing to another direction.
-    if (reading == candidateCommand) candidateSamples++;
-    else {
-      candidateCommand = reading;
-      candidateSamples = 1;
-    }
-    if (candidateSamples >= REQUIRED_SAMPLES) {
-      stableCommand = reading;
-      candidateSamples = 0;
-    }
-  }
+  // Stick forward lowers Y, stick right raises X.
+  throttle = -driveValue(deflectionPercent(joystickY, centerY, JOYSTICK_Y_MIN, JOYSTICK_Y_MAX));
+  steering = driveValue(deflectionPercent(joystickX, centerX, JOYSTICK_X_MIN, JOYSTICK_X_MAX));
 }
 
 bool insideMiddle(int value, int low, int high) {
@@ -280,7 +232,6 @@ void setup() {
   unsigned long serialWaitStart = millis();
   while (!Serial && millis() - serialWaitStart < STARTUP_SERIAL_WAIT_MS) delay(10);
 
-  pinMode(BUTTON_PIN, INPUT_PULLUP);
   analogReadResolution(12);
 
   // Yellow until the stick is at rest. Nothing is sent before that, so the
@@ -314,7 +265,6 @@ void setup() {
 
 void loop() {
   unsigned long now = millis();
-  readButton(now);
   if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
     lastSampleMs = now;
     updateJoystick();
@@ -332,8 +282,7 @@ void loop() {
     return;
   }
 
-  uint8_t command = stableCommand;
-  ControlPacket packet = {PACKET_MAGIC, PACKET_VERSION, command, relayPressCount, senderSession};
+  ControlPacket packet = {PACKET_MAGIC, PACKET_VERSION, throttle, steering, senderSession};
 
   pendingSends = peerCount;
   lastSendMs = now;
@@ -352,10 +301,11 @@ void loop() {
   if (e2 != lastE2) Serial.println(e2 ? "E2 link OK" : "E2 link lost");
   lastE1 = e1;
   lastE2 = e2;
-  if (command != lastCommand || now - lastStatusMs >= 2000) {
-    Serial.printf("%s  X=%d Y=%d  link=%s\n", commandName(command), joystickX, joystickY,
-                  e1 && e2 ? "E1+E2" : e1 ? "E1" : e2 ? "E2" : "lost");
-    lastCommand = command;
+  bool moving = throttle != 0 || steering != 0;
+  if (moving != wasMoving || now - lastStatusMs >= STATUS_PRINT_MS) {
+    Serial.printf("throttle=%d steering=%d  X=%d Y=%d  link=%s\n", throttle, steering, joystickX,
+                  joystickY, e1 && e2 ? "E1+E2" : e1 ? "E1" : e2 ? "E2" : "lost");
+    wasMoving = moving;
     lastStatusMs = now;
   }
   delay(1);

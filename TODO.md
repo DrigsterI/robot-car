@@ -60,10 +60,8 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [ ] ⚪ **The page re-sends a command that's already active.** `start()` returns early if the command is already active, but the keyboard's auto-repeat still fires `keydown`. It's harmless, but the code could check `event.repeat`.
 
 ### 2.2 Driving
-- [ ] 🟡 **Speed control.** Wire TB6612 **PWMA/PWMB** to GPIOs and use LEDC PWM. Then:
-  - send the joystick's actual position instead of 5 fixed commands (proportional speed and steering, diagonal driving)
-  - start the motors gradually, which also reduces the current spike from instant reversal (section 1)
-  - add a speed slider to the web page
+- [x] 🟡 **Speed control.** PWM on the direction inputs (no rewiring; PWMA/PWMB stay on 3V3). The gamepad sends throttle + steering, the car mixes them (turning while driving) and ramps each wheel. **Still to do:** tune `MOTOR_MIN_DUTY_PERCENT` and the dead zone on the car.
+  - [ ] add a speed slider to the web page
 - [ ] 🟡 **Configurable stop mode.** Coasting (both inputs LOW) is used now. Braking (both HIGH) stops faster; make it an option.
 - [x] 🟡 **Check the motor directions on the car.** The right motor is wired reversed and `RIGHT_MOTOR_DIRECTION = -1` corrects it. Verified on the car: W/S drive forward/backward and A/D turn left/right.
 

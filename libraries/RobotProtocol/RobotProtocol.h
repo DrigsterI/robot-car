@@ -24,43 +24,27 @@ constexpr uint8_t PRIMARY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x0a, 0x73, 0x9d};
 // All zeros = not configured; the gamepad then only sends to E1.
 constexpr uint8_t STANDBY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0x64, 0x7c};
 
-// Drive commands, as sent in ControlPacket::command.
-enum Command : uint8_t {
-  CMD_STOP = 0,
-  CMD_FORWARD = 1,
-  CMD_BACKWARD = 2,
-  CMD_LEFT = 3,
-  CMD_RIGHT = 4,
-  CMD_COUNT  // Number of commands; not a command itself.
-};
-
-inline const char *commandName(uint8_t command) {
-  switch (command) {
-    case CMD_FORWARD: return "forward";
-    case CMD_BACKWARD: return "backward";
-    case CMD_LEFT: return "left";
-    case CMD_RIGHT: return "right";
-    default: return "stop";
-  }
-}
+// Stick range: -100..100 for throttle (+ = forward) and steering (+ = right).
+constexpr int8_t DRIVE_MAX = 100;
 
 constexpr uint8_t PACKET_MAGIC = 0xA5;
 // Increase when ControlPacket changes, so an old gamepad and a new car (or the
 // other way round) ignore each other instead of misreading the packet.
-constexpr uint8_t PACKET_VERSION = 2;
+constexpr uint8_t PACKET_VERSION = 3;
 
-// Sent by the gamepad every 30 ms.
+// Sent by the gamepad every 30 ms. The car mixes throttle and steering into
+// the two wheel speeds, so the stick controls speed and can turn while driving.
 struct ControlPacket {
-  uint8_t magic;            // PACKET_MAGIC
-  uint8_t version;          // PACKET_VERSION
-  uint8_t command;          // Command
-  uint8_t relayPressCount;  // Button presses so far (wraps at 255). Currently unused:
-                            // the relay is now the driver selector.
-  uint32_t senderSession;   // Random, new at every gamepad boot
+  uint8_t magic;           // PACKET_MAGIC
+  uint8_t version;         // PACKET_VERSION
+  int8_t throttle;         // -DRIVE_MAX..DRIVE_MAX, + = forward, 0 = stick centered
+  int8_t steering;         // -DRIVE_MAX..DRIVE_MAX, + = right
+  uint32_t senderSession;  // Random, new at every gamepad boot
 };
 static_assert(sizeof(ControlPacket) == 8, "ControlPacket layout changed: update PACKET_VERSION");
 
 inline bool isValidPacket(const ControlPacket &packet) {
   return packet.magic == PACKET_MAGIC && packet.version == PACKET_VERSION &&
-         packet.command < CMD_COUNT;
+         packet.throttle >= -DRIVE_MAX && packet.throttle <= DRIVE_MAX &&
+         packet.steering >= -DRIVE_MAX && packet.steering <= DRIVE_MAX;
 }

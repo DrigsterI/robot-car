@@ -36,9 +36,11 @@ const unsigned long WEB_TIMEOUT_MS = 500;
 
 // ---- Pins -------------------------------------------------------------------
 // TB6612FNG (one per controller): PWMA/PWMB and VCC to that ESP's 3V3, VM to
-// the 5 V buck output, STBY from the driver-select relay (see README).
+// the battery, STBY from the driver-select relay (see README).
 // AO1/AO2 = right motor, BO1/BO2 = left motor; both drivers' outputs are wired
 // in parallel to the same two motors.
+// Speed: PWMA/PWMB are tied high, so the speed is set by PWM on the direction
+// inputs instead (see setWheel()).
 const uint8_t RIGHT_AIN1 = 18;
 const uint8_t RIGHT_AIN2 = 19;
 const uint8_t LEFT_BIN1 = 20;
@@ -47,6 +49,11 @@ const uint8_t LEFT_BIN2 = 21;
 // spins both wheels forward instead of swapping the motor wires.
 const int8_t RIGHT_MOTOR_DIRECTION = -1;
 const int8_t LEFT_MOTOR_DIRECTION = 1;
+const uint32_t MOTOR_PWM_HZ = 20000;  // Above hearing range.
+const uint8_t MOTOR_PWM_BITS = 10;
+// The motors don't turn below about this duty; any non-zero speed starts here
+// so the whole stick travel does something. Tune on the car.
+const int MOTOR_MIN_DUTY_PERCENT = 20;
 
 // E2 only: driver-select relay module input. Relay off = driver 1 (E1),
 // relay on = driver 2 (E2).
@@ -64,10 +71,12 @@ const uint32_t LINK_BAUD = 115200;
 const unsigned long CONTROL_PERIOD_MS = 10;
 // Backstop: the motors stop if the command they follow is older than this.
 const unsigned long MOTOR_TIMEOUT_MS = 500;
-// Every change between two directions reverses at least one motor. Coasting
-// this long first avoids the current spike of an instant reversal, which can
-// pull the 5 V rail down and reset the ESP.
+// A wheel that changes direction coasts this long first, to avoid the current
+// spike of an instant reversal, which can pull the supply down and reset the ESP.
 const unsigned long DIRECTION_CHANGE_PAUSE_MS = 100;
+// A wheel speeds up from 0 to full in this time (same reason); it slows down
+// immediately.
+const unsigned long WHEEL_ACCEL_MS = 250;
 const unsigned long LINK_SEND_INTERVAL_MS = 20;
 const unsigned long PEER_TIMEOUT_MS = 200;      // No frame for this long: peer has failed.
 const unsigned long TAKEOVER_CONFIRM_MS = 100;  // A switch condition must hold this long.
@@ -94,7 +103,8 @@ volatile bool isActive = false;       // This controller's commands reach the mo
 volatile bool relayEngaged = false;   // E2: relay on, driver 2 enabled.
 volatile bool peerAlive = false;      // Link frames arriving from the other controller.
 volatile uint8_t peerFlags = 0;
-volatile uint8_t appliedCommand = CMD_STOP;  // What this controller's motor pins do.
+volatile int8_t appliedLeft = 0;   // What this controller's motor pins do, -100..100.
+volatile int8_t appliedRight = 0;
 volatile uint32_t safetyStopCount = 0;
 volatile uint32_t takeoverCount = 0;
 bool radioFailed = false;
@@ -254,35 +264,109 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
 
 // ---- Web input (E1) -------------------------------------------------------------
 // Web handlers run in loop(); they only record the request for controlTask.
+// The page's buttons are full throttle or full steering.
 portMUX_TYPE webLock = portMUX_INITIALIZER_UNLOCKED;
-uint8_t webCommand = CMD_STOP;
+int8_t webThrottle = 0;
+int8_t webSteering = 0;
 unsigned long webCommandAtMs = 0;  // 0 = web not in control.
 
-void requestWebDrive(uint8_t command) {
+void requestWebDrive(int8_t throttle, int8_t steering) {
   unsigned long now = millis();
+  bool stop = throttle == 0 && steering == 0;
   portENTER_CRITICAL(&webLock);
-  webCommand = command;
-  webCommandAtMs = command == CMD_STOP ? 0 : now;  // Stop hands control back.
+  webThrottle = throttle;
+  webSteering = steering;
+  webCommandAtMs = stop ? 0 : now;  // Stop hands control back.
   portEXIT_CRITICAL(&webLock);
 }
 
 // ---- Motor output -------------------------------------------------------------
-// TB6612FNG direction inputs: HIGH/LOW and LOW/HIGH spin opposite ways.
-// Both LOW lets the wheel coast to a stop.
-void setMotor(uint8_t pin1, uint8_t pin2, int8_t direction) {
-  digitalWrite(pin1, direction > 0 ? HIGH : LOW);
-  digitalWrite(pin2, direction < 0 ? HIGH : LOW);
+const uint32_t PWM_FULL = 1u << MOTOR_PWM_BITS;  // Duty for "always high".
+
+bool setupMotorPins() {
+  bool ok = true;
+  for (uint8_t pin : {RIGHT_AIN1, RIGHT_AIN2, LEFT_BIN1, LEFT_BIN2}) {
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, LOW);
+    ok = ledcAttach(pin, MOTOR_PWM_HZ, MOTOR_PWM_BITS) && ok;
+    ledcWrite(pin, 0);
+  }
+  return ok;
 }
 
-void writeMotors(uint8_t command) {
-  int8_t right = 0;
-  int8_t left = 0;
-  if (command == CMD_FORWARD) { right = 1; left = 1; }
-  else if (command == CMD_BACKWARD) { right = -1; left = -1; }
-  else if (command == CMD_LEFT) { right = 1; left = -1; }   // turn on the spot
-  else if (command == CMD_RIGHT) { right = -1; left = 1; }  // turn on the spot
-  setMotor(RIGHT_AIN1, RIGHT_AIN2, right * RIGHT_MOTOR_DIRECTION);
-  setMotor(LEFT_BIN1, LEFT_BIN2, left * LEFT_MOTOR_DIRECTION);
+// speed -100..100. TB6612FNG inputs: HIGH/LOW drives one way, LOW/HIGH the
+// other, HIGH/HIGH brakes, LOW/LOW coasts. For a partial speed the "drive"
+// input stays HIGH and the other one is PWMed, so the motor alternates
+// between driving and braking: the speed follows the duty almost linearly.
+void setWheel(uint8_t pin1, uint8_t pin2, int speed) {
+  if (speed == 0) {
+    ledcWrite(pin1, 0);
+    ledcWrite(pin2, 0);
+    return;
+  }
+  int magnitude = min(abs(speed), (int)DRIVE_MAX);
+  int dutyPercent = MOTOR_MIN_DUTY_PERCENT +
+                    (100 - MOTOR_MIN_DUTY_PERCENT) * magnitude / DRIVE_MAX;
+  uint32_t brake = PWM_FULL - PWM_FULL * dutyPercent / 100;
+  ledcWrite(speed > 0 ? pin1 : pin2, PWM_FULL);
+  ledcWrite(speed > 0 ? pin2 : pin1, brake);
+}
+
+void writeMotors(int left, int right) {
+  setWheel(RIGHT_AIN1, RIGHT_AIN2, right * RIGHT_MOTOR_DIRECTION);
+  setWheel(LEFT_BIN1, LEFT_BIN2, left * LEFT_MOTOR_DIRECTION);
+  appliedLeft = left;
+  appliedRight = right;
+}
+
+// Throttle + steering -> wheel speeds ("arcade" mixing). Full throttle plus
+// full steering would ask one wheel for 200 %, so both are scaled down
+// together, which keeps the curve's shape.
+void mixDrive(int throttle, int steering, int &left, int &right) {
+  left = throttle + steering;
+  right = throttle - steering;
+  int biggest = max(abs(left), abs(right));
+  if (biggest > DRIVE_MAX) {
+    left = left * DRIVE_MAX / biggest;
+    right = right * DRIVE_MAX / biggest;
+  }
+}
+
+// One wheel's output, moved towards the requested speed every control period:
+// faster only gradually, slower at once, and a coast pause before reversing.
+struct WheelRamp {
+  int output = 0;
+  int8_t lastDirection = 0;  // Sign of the last non-zero output.
+  unsigned long stoppedAtMs = 0;
+
+  int update(int target, unsigned long now) {
+    int8_t targetDirection = (target > 0) - (target < 0);
+    if (output != 0 && targetDirection != lastDirection) {
+      output = 0;  // Reversing or stopping: coast first.
+      stoppedAtMs = now;
+      return output;
+    }
+    if (output == 0 && targetDirection != 0 && targetDirection != lastDirection &&
+        now - stoppedAtMs < DIRECTION_CHANGE_PAUSE_MS) {
+      return output;  // Still in the pause before the reversal.
+    }
+    if (abs(target) <= abs(output)) {
+      output = target;  // Slower in the same direction.
+    } else {
+      const int step = max(1, (int)(DRIVE_MAX * CONTROL_PERIOD_MS / WHEEL_ACCEL_MS));
+      output += targetDirection * min(step, abs(target - output));
+    }
+    if (output != 0) lastDirection = targetDirection;
+    return output;
+  }
+};
+
+const char *motorsText() {
+  static char text[24];
+  int left = appliedLeft, right = appliedRight;
+  if (left == 0 && right == 0) return "stop";
+  snprintf(text, sizeof(text), "L%+d/R%+d", left, right);
+  return text;
 }
 
 void setSelectRelay(bool on) {
@@ -350,15 +434,15 @@ bool readLinkFrames(uint8_t &flags) {
 void controlTask(void *) {
   esp_task_wdt_add(nullptr);
 
-  uint8_t remoteCommand = CMD_STOP;
+  int8_t remoteThrottle = 0;
+  int8_t remoteSteering = 0;
   unsigned long lastRemotePacketMs = 0;
   unsigned long lastPeerFrameMs = 0;
   unsigned long lastLinkSendMs = 0;
   unsigned long switchWantedSinceMs = 0;
   unsigned long lastSwitchMs = 0;
   bool wasWebInControl = false;
-  uint8_t current = CMD_STOP;
-  unsigned long stoppedAtMs = 0;
+  WheelRamp leftWheel, rightWheel;
 
   for (;;) {
     esp_task_wdt_reset();
@@ -371,12 +455,15 @@ void controlTask(void *) {
       if (!remoteActive) Serial.println("Gamepad connected");
       remoteActive = true;
       lastRemotePacketMs = packet.receivedAtMs;
-      remoteCommand = packet.control.command;
+      remoteThrottle = packet.control.throttle;
+      remoteSteering = packet.control.steering;
     }
     if (remoteActive && now - lastRemotePacketMs > REMOTE_TIMEOUT_MS) {
       remoteActive = false;
-      if (remoteCommand != CMD_STOP && isActive) safetyStopCount = safetyStopCount + 1;
-      remoteCommand = CMD_STOP;
+      if ((remoteThrottle != 0 || remoteSteering != 0) && isActive) {
+        safetyStopCount = safetyStopCount + 1;
+      }
+      remoteThrottle = remoteSteering = 0;
       Serial.println("Gamepad signal lost");
     }
 
@@ -441,7 +528,8 @@ void controlTask(void *) {
 
     // -- What to drive
     portENTER_CRITICAL(&webLock);
-    uint8_t web = webCommand;
+    int8_t webT = webThrottle;
+    int8_t webS = webSteering;
     unsigned long webAt = webCommandAtMs;
     portEXIT_CRITICAL(&webLock);
     bool webNow = webAt != 0 && now - webAt <= WEB_TIMEOUT_MS;
@@ -451,29 +539,24 @@ void controlTask(void *) {
     wasWebInControl = webNow;
     webInControl = webNow;
 
-    uint8_t command = CMD_STOP;
+    int throttle = 0, steering = 0;
     unsigned long commandAt = now;
-    if (webNow) { command = web; commandAt = webAt; }
-    else if (remoteActive) { command = remoteCommand; commandAt = lastRemotePacketMs; }
-    if (!isActive || batteryEmpty) command = CMD_STOP;  // Standby, or protect the cells.
-    if (command != CMD_STOP && now - commandAt > MOTOR_TIMEOUT_MS) {
+    if (webNow) { throttle = webT; steering = webS; commandAt = webAt; }
+    else if (remoteActive) {
+      throttle = remoteThrottle;
+      steering = remoteSteering;
+      commandAt = lastRemotePacketMs;
+    }
+    if (!isActive || batteryEmpty) throttle = steering = 0;  // Standby, or protect the cells.
+    if ((throttle != 0 || steering != 0) && now - commandAt > MOTOR_TIMEOUT_MS) {
       safetyStopCount = safetyStopCount + 1;
-      command = CMD_STOP;
+      throttle = steering = 0;
     }
 
-    // -- Motor pins, with a pause before any change of direction
-    if (command != current) {
-      if (current != CMD_STOP) {
-        writeMotors(CMD_STOP);
-        current = CMD_STOP;
-        appliedCommand = CMD_STOP;
-        stoppedAtMs = now;
-      } else if (now - stoppedAtMs >= DIRECTION_CHANGE_PAUSE_MS) {
-        writeMotors(command);
-        current = command;
-        appliedCommand = command;
-      }
-    }
+    // -- Motor pins: mix, then ramp each wheel
+    int left, right;
+    mixDrive(throttle, steering, left, right);
+    writeMotors(leftWheel.update(left, now), rightWheel.update(right, now));
     vTaskDelay(pdMS_TO_TICKS(CONTROL_PERIOD_MS));
   }
 }
@@ -505,8 +588,8 @@ bool isFreshWebRequest() {
   return true;
 }
 
-void webMove(uint8_t command) {
-  if (isFreshWebRequest()) requestWebDrive(command);
+void webMove(int8_t throttle, int8_t steering) {
+  if (isFreshWebRequest()) requestWebDrive(throttle, steering);
   sendOk();
 }
 
@@ -542,7 +625,7 @@ void printStatus() {
                 "link=%lub/%luf battery=%.2fV(%s) takeovers=%lu safetyStops=%lu rejected=%lu "
                 "uptime=%lus\n",
                 roleName(), enabledDriver(), peerState(), controlSource(),
-                commandName(appliedCommand), remoteActive ? "connected" : "none",
+                motorsText(), remoteActive ? "connected" : "none",
                 (unsigned long)linkBytesReceived, (unsigned long)linkFramesReceived, batteryVolts, batteryEmpty ? "empty" : batteryStateName(),
                 (unsigned long)takeoverCount, (unsigned long)safetyStopCount,
                 (unsigned long)rejectedPacketCount, millis() / 1000);
@@ -556,7 +639,7 @@ void handleStatus() {
            "\"motors\":\"%s\",\"gamepad\":%s,\"battery\":%.2f,\"batteryState\":\"%s\","
            "\"takeovers\":%lu,\"safetyStops\":%lu,\"rejected\":%lu,\"uptime\":%lu}",
            roleName(), enabledDriver(), peerState(), controlSource(),
-           commandName(appliedCommand), remoteActive ? "true" : "false", batteryVolts,
+           motorsText(), remoteActive ? "true" : "false", batteryVolts,
            batteryEmpty ? "empty" : batteryStateName(), (unsigned long)takeoverCount,
            (unsigned long)safetyStopCount, (unsigned long)rejectedPacketCount, millis() / 1000);
   server.sendHeader("Cache-Control", "no-store");
@@ -567,11 +650,7 @@ void handleStatus() {
 void setup() {
   // Motor pins low and the relay off before anything else. (A pin made an
   // output starts LOW for a few microseconds - far too short for the relay.)
-  pinMode(RIGHT_AIN1, OUTPUT);
-  pinMode(RIGHT_AIN2, OUTPUT);
-  pinMode(LEFT_BIN1, OUTPUT);
-  pinMode(LEFT_BIN2, OUTPUT);
-  writeMotors(CMD_STOP);
+  bool motorsReady = setupMotorPins();
 
   uint8_t baseMac[6];
   esp_read_mac(baseMac, ESP_MAC_BASE);
@@ -628,7 +707,11 @@ void setup() {
   if (esp_task_wdt_reconfigure(&watchdog) != ESP_OK) esp_task_wdt_init(&watchdog);
 
   // Priority 2: above loop() (1), below the Wi-Fi stack.
-  if (xTaskCreate(controlTask, "control", 4096, nullptr, 2, nullptr) != pdPASS) {
+  if (!motorsReady) {
+    // No control task means no link frames, so E2 takes over.
+    Serial.println("Motor PWM failed to start; this controller can't drive");
+    controlTaskFailed = true;
+  } else if (xTaskCreate(controlTask, "control", 4096, nullptr, 2, nullptr) != pdPASS) {
     // No link frames are sent, so E2 takes over; this board's pins stay low.
     Serial.println("Control task failed to start; this controller can't drive");
     controlTaskFailed = true;
@@ -637,11 +720,11 @@ void setup() {
   if (isPrimary) {
     server.on("/", handleRoot);
     server.on("/status", handleStatus);
-    server.on("/forward", []() { webMove(CMD_FORWARD); });
-    server.on("/backward", []() { webMove(CMD_BACKWARD); });
-    server.on("/left", []() { webMove(CMD_LEFT); });
-    server.on("/right", []() { webMove(CMD_RIGHT); });
-    server.on("/stop", []() { webMove(CMD_STOP); });
+    server.on("/forward", []() { webMove(DRIVE_MAX, 0); });
+    server.on("/backward", []() { webMove(-DRIVE_MAX, 0); });
+    server.on("/left", []() { webMove(0, -DRIVE_MAX); });  // turn on the spot
+    server.on("/right", []() { webMove(0, DRIVE_MAX); });
+    server.on("/stop", []() { webMove(0, 0); });
     server.begin();
     Serial.print("Open: http://");
     Serial.println(WiFi.softAPIP());

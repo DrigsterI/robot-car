@@ -53,7 +53,7 @@ const uint32_t MOTOR_PWM_HZ = 20000;  // Above hearing range.
 const uint8_t MOTOR_PWM_BITS = 10;
 // The motors don't turn below about this duty; any non-zero speed starts here
 // so the whole stick travel does something. Tune on the car.
-const int MOTOR_MIN_DUTY_PERCENT = 20;
+const int MOTOR_MIN_DUTY_PERCENT = 25;
 
 // E2 only: driver-select relay module input. Relay off = driver 1 (E1),
 // relay on = driver 2 (E2).

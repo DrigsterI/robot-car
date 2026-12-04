@@ -61,7 +61,7 @@ Two controllers on the car; the standby takes over when the active one fails or 
 - [x] ⚪ **The page re-sends a command that's already active.** Auto-repeat `keydown` events are ignored (`event.repeat`).
 
 ### 2.2 Driving
-- [x] 🟡 **Speed control.** PWM on the direction inputs (no rewiring; PWMA/PWMB stay on 3V3). The gamepad sends throttle + steering, the car mixes them (turning while driving) and ramps each wheel. **Still to do:** tune `MOTOR_MIN_DUTY_PERCENT` and the dead zone on the car.
+- [x] 🟡 **Speed control.** PWM on the direction inputs (no rewiring; PWMA/PWMB stay on 3V3). The gamepad sends throttle + steering, the car mixes them (turning while driving) and ramps each wheel. Tuned on the car: min duty 25 %, expo 70 %, steering at most 30 %.
   - [ ] add a speed slider to the web page
 - [ ] 🟡 **Configurable stop mode.** Coasting (both inputs LOW) is used now. Braking (both HIGH) stops faster; make it an option.
 - [x] 🟡 **Check the motor directions on the car.** The right motor is wired reversed and `RIGHT_MOTOR_DIRECTION = -1` corrects it. Verified on the car: W/S drive forward/backward and A/D turn left/right.

@@ -120,7 +120,7 @@ The car mixes throttle and steering into the wheel speeds, so it can turn while 
 | Web control (E1) | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive (full speed; left/right turn on the spot). With several keys held, the newest drives; releasing it goes back to the one still held. **Space** or **STOP** stops. |
 | Gamepad receiver | **Only accepts packets from G1's and G2's MAC addresses** (`GAMEPAD_MACS`), and ignores anything with the wrong ID byte, version or length. Rejected senders are logged at most every 5 s, with their MAC. Logs `Gamepad G2 in control` etc. when control changes. |
 | Who's in control | **The web page wins** on E1: while web commands arrive, the gamepad's movement commands are ignored. |
-| Motor control | TB6612FNG. Speed by **20 kHz PWM on the direction inputs** (AIN/BIN; PWMA/PWMB stay tied to 3V3): one input HIGH, the other PWMed, so the motor alternates between driving and braking. Any non-zero speed starts at **20 % duty** (`MOTOR_MIN_DUTY_PERCENT`, the motors don't turn below it). |
+| Motor control | TB6612FNG. Speed by **20 kHz PWM on the direction inputs** (AIN/BIN; PWMA/PWMB stay tied to 3V3): one input HIGH, the other PWMed, so the motor alternates between driving and braking. Any non-zero speed starts at **25 % duty** (`MOTOR_MIN_DUTY_PERCENT`, the motors don't turn below it). |
 | Mixing | Left = throttle + steering, right = throttle − steering. If one wheel would need more than 100 %, both are scaled down together. |
 | Ramps | Each wheel speeds up from 0 to full in **250 ms** (`WHEEL_ACCEL_MS`) and slows down at once. A wheel that changes direction first coasts for **100 ms**, so it never reverses instantly. Stopped = both inputs LOW (coast). |
 

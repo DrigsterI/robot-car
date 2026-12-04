@@ -33,6 +33,11 @@ const char *gamepadName = "unknown";
 // exactly in the center), beyond FULL_SCALE it's 100, linear in between.
 const int DEADZONE_PERCENT = 12;
 const int FULL_SCALE_PERCENT = 95;
+// Response curve: 0 = linear, 100 = cubic. Higher = gentler near the center
+// with full speed still at full deflection. At 70, half the stick gives 24 %.
+const int EXPO_PERCENT = 70;
+// Steering at full deflection, so turning isn't as twitchy as driving.
+const int STEERING_MAX_PERCENT = 30;
 // Boot calibration is only accepted when the stick is at rest: the readings
 // must be steady, and their average must lie in the middle part of each axis
 // (not pushed). Otherwise it retries, and the radio stays off until then.
@@ -135,13 +140,16 @@ int deflectionPercent(int value, int center, int low, int high) {
   return constrain(percent, -100, 100);
 }
 
-// Deflection -> drive value: 0 inside the dead zone, then linear up to 100.
+// Deflection -> drive value: 0 inside the dead zone, then along the response
+// curve (EXPO_PERCENT) up to 100.
 int8_t driveValue(int deflection) {
   int magnitude = abs(deflection);
   if (magnitude <= DEADZONE_PERCENT) return 0;
-  long value = (long)(magnitude - DEADZONE_PERCENT) * DRIVE_MAX /
-               (FULL_SCALE_PERCENT - DEADZONE_PERCENT);
-  value = min(value, (long)DRIVE_MAX);
+  float x = (float)(magnitude - DEADZONE_PERCENT) / (FULL_SCALE_PERCENT - DEADZONE_PERCENT);
+  x = min(x, 1.0f);
+  float expo = EXPO_PERCENT / 100.0f;
+  float curved = (1 - expo) * x + expo * x * x * x;  // Linear blended with cubic.
+  int value = max(1, (int)lroundf(curved * DRIVE_MAX));  // Past the dead zone: never 0.
   return deflection < 0 ? -value : value;
 }
 
@@ -160,7 +168,8 @@ void updateJoystick() {
 
   // Stick forward lowers Y, stick right raises X.
   throttle = -driveValue(deflectionPercent(joystickY, centerY, stick.yMin, stick.yMax));
-  steering = driveValue(deflectionPercent(joystickX, centerX, stick.xMin, stick.xMax));
+  steering = driveValue(deflectionPercent(joystickX, centerX, stick.xMin, stick.xMax)) *
+             STEERING_MAX_PERCENT / 100;
 }
 
 bool insideMiddle(int value, int low, int high) {

@@ -81,6 +81,17 @@ The design itself is in the README; this file records the state of the real car.
 
 ### Open
 - [x] Wire the new E1 onto the car exactly like the old one.
-- [ ] Rewire the link to GPIO10/11 on both boards (crossed, resistors kept), flash E1, check `Link to E1 OK`.
+- [x] Rewire the link to GPIO10/11 on both boards (crossed, resistors kept), flash E1, check `Link to E1 OK`.
+
+### Link and first takeover
+
+- Link rewired to GPIO10/11 and E1 flashed. Frames arrive in both directions (`link=…b/…f` rising on both boards).
+- E2 had taken over while E1 was being flashed and kept driving (by design: it hands back only if it loses the gamepad). After a reset of E2: E1 `driver=E1 control=gamepad`, E2 `control=standby takeovers=0`.
+- **E1 unplugged** (it ran on USB only): E2 `driver=E2 peer=lost control=gamepad takeovers=1`, relay on, driver 1 STBY 0 V, driver 2 STBY ≈ 2.8 V.
+
+### Open
+- [ ] Check that unpowered E2 = relay off.
+- [ ] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
+- [ ] Full failover tests on battery (README, "Testing the failover"), incl. simulated radio loss.
 - [ ] Check that unpowered E2 = relay off.
 - [ ] Then the steps from 2026-12-03 "Open": 5V ↔ GND check, relay check, UART link, driver 2 outputs, failover tests.

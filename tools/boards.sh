@@ -3,7 +3,7 @@
 # The ESP32-C6's USB serial number is its base MAC address.
 
 declare -A BOARD_MAC=(
-  [E1]="20:6E:F1:08:A2:A8"  # car, primary
+  [E1]="20:6E:F1:0A:73:9C"  # car, primary
   [E2]="20:6E:F1:08:64:7C"  # car, standby
   [G1]="20:6E:F1:09:B1:B4"  # gamepad
 )

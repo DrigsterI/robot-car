@@ -15,12 +15,12 @@ constexpr uint8_t GAMEPAD_MAC[6] = {0x20, 0x6e, 0xf1, 0x09, 0xb1, 0xb4};
 // E1 = primary: drives by default, hosts the web page (Wi-Fi soft AP).
 // E2 = standby: takes over through the driver-select relay when E1 fails.
 // A board is E1 if its base MAC is PRIMARY_BASE_MAC; any other board is E2.
-constexpr uint8_t PRIMARY_BASE_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa8};
+constexpr uint8_t PRIMARY_BASE_MAC[6] = {0x20, 0x6e, 0xf1, 0x0a, 0x73, 0x9c};
 
 // Radio addresses the gamepad sends to (each controller acknowledges its copy).
 // E1 receives on its soft-AP MAC (base MAC + 1), E2 on its station MAC (= base
 // MAC). Both are printed by RobotMain at boot.
-constexpr uint8_t PRIMARY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0xa2, 0xa9};
+constexpr uint8_t PRIMARY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x0a, 0x73, 0x9d};
 // All zeros = not configured; the gamepad then only sends to E1.
 constexpr uint8_t STANDBY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0x64, 0x7c};
 

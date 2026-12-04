@@ -55,3 +55,16 @@ The design itself is in the README; this file records the state of the real car.
 - [ ] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
 - [ ] Failover tests (README, "Testing the failover").
 - [ ] Battery reading: the web page showed about 6.6 V under load and about 7.8 V without load; the conditions weren't recorded. Compare with a multimeter at the same moment before changing `BATTERY_CALIBRATION`.
+
+---
+
+## 2026-12-04: E1 replaced, all boards flashed
+
+- E2's MAC is `20:6e:f1:08:64:7c`; put in `RobotProtocol.h` and `tools/boards.sh`.
+- **USB brownouts on E2:** with E2 on USB, its 5V pin fed the 5 V rail and through it E1, both drivers and the relay. The serial output showed `Brownout detector was triggered`, then the board dropped off USB. Removing the buck converter and the 5V link between the ESPs fixed it. **Rule:** while a board is on USB, take its 5V wire off the rail. On battery, both E1 and E2 5V must be back on the rail.
+- **The old E1 (`20:6e:f1:08:a2:a8`) no longer shows up on USB** (not even a brief connect), probably dead. Replaced by `20:6e:f1:0a:73:9c` (radio `…:9d`); `PRIMARY_BASE_MAC`, `PRIMARY_RADIO_MAC` and `tools/boards.sh` updated.
+- E1, E2 and G1 flashed. Over USB (no UART wires between them): E1 `role=E1/primary`, E2 `role=E2/standby`, both `gamepad=connected`; G1 `link=E1+E2`. E2 took over (`peer=lost`), as expected without the UART link.
+
+### Open
+- [ ] Wire the new E1 onto the car exactly like the old one.
+- [ ] Then the steps from 2026-12-03 "Open": 5V ↔ GND check, relay check, UART link, driver 2 outputs, failover tests.

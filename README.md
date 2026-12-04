@@ -21,6 +21,7 @@ robot-car/
   JoystickCalibration/                 # one-off tool: measures a stick, suggests its limits
   libraries/RobotProtocol/             # shared: channel, MACs, packet
   tools/upload.sh, tools/monitor.sh    # upload to / read from a board by name (E1, E2, G1, G2)
+  tools/clangd-setup.sh                # compile_commands.json for code completion
   .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
 ```
 
@@ -382,7 +383,9 @@ All boards show up as "ESP32 Family Device". To see which is which without reset
 
 ### In VSCodium
 
-**Terminal → Run Task…**: **Compile** (Ctrl+Shift+B), **Upload**, **Serial monitor**, **List boards**. Close the serial monitor before uploading.
+**Terminal → Run Task…**: **Compile** (Ctrl+Shift+B), **Upload**, **Serial monitor**, **List boards**, **clangd setup**. Close the serial monitor before uploading.
+
+**Code completion:** install the **clangd** extension (and the `clangd` program), then run the task **clangd setup** (`tools/clangd-setup.sh`) once. It writes `compile_commands.json` (not committed) with the real compiler flags for each sketch; `.vscode/settings.json` treats `.ino` as C++ and lets clangd ask the ESP32 compiler for its system headers. Rerun it after a core update.
 
 ---
 

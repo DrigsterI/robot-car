@@ -1,0 +1,9 @@
+{
+  // Code completion via the clangd extension. Run the task "clangd setup"
+  // (tools/clangd-setup.sh) once to create compile_commands.json.
+  "files.associations": { "*.ino": "cpp" },
+  "clangd.arguments": [
+    "--query-driver=${env:HOME}/.arduino15/packages/esp32/tools/esp-rv32/*/bin/riscv32-esp-elf-*",
+    "--header-insertion=never"
+  ]
+}

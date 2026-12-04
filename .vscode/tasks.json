@@ -28,6 +28,12 @@
       "problemMatcher": []
     },
     {
+      "label": "clangd setup",
+      "type": "shell",
+      "command": "tools/clangd-setup.sh",
+      "problemMatcher": []
+    },
+    {
       "label": "List boards",
       "type": "shell",
       "command": "arduino-cli board list",

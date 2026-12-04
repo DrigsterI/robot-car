@@ -2,3 +2,5 @@ build/
 *.bin
 *.elf
 RobotMain/config.h
+compile_commands.json
+.cache/

@@ -28,7 +28,7 @@ constexpr uint8_t PRIMARY_BASE_MAC[6] = {0x20, 0x6e, 0xf1, 0x0a, 0x73, 0x9c};
 // MAC). Both are printed by RobotMain at boot.
 constexpr uint8_t PRIMARY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x0a, 0x73, 0x9d};
 // All zeros = not configured; the gamepad then only sends to E1.
-constexpr uint8_t STANDBY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x08, 0x64, 0x7c};
+constexpr uint8_t STANDBY_RADIO_MAC[6] = {0x20, 0x6e, 0xf1, 0x09, 0x69, 0x3c};
 
 // Stick range: -100..100 for throttle (+ = forward) and steering (+ = right).
 constexpr int8_t DRIVE_MAX = 100;

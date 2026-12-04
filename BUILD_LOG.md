@@ -116,3 +116,5 @@ The design itself is in the README; this file records the state of the real car.
 - **Proportional driving:** the gamepad sends throttle + steering; the car PWMs the TB6612 direction inputs (no rewiring) and mixes them, so it can turn while driving. Tested on the car with the wheels lifted.
 - **G2** (`20:6e:f1:08:66:b4`, the unknown board seen on 2026-12-03) flashed with `HandheldGamepad`. Calibrated: center X=1572 Y=1664, range X 0..3254, Y 0..3256, orientation OK.
 - **Gamepad failover:** G1 unplugged → `Gamepad G2 in control`, the car follows G2. G1 back → G2 keeps control (sticky; at first G1 got control back after 1 s, changed on request).
+- **E2 died** (no longer usable) and was replaced by `20:6e:f1:09:69:3c`; `STANDBY_RADIO_MAC` and `tools/boards.sh` updated, the gamepads reflashed. New E2: role E2, radio MAC matches, `Link to E1 OK`, G1 shows `link=E1+E2`.
+- **E1 once booted with its radio deaf:** the gamepads got `Radio send error: 12394` (`ESP_ERR_ESPNOW_INTERNAL`) and `link=E2` only; E1 showed `gamepad=none` and E2 took over (as designed). A reset fixed it. The firmware now checks the Wi-Fi start and the radio MAC at boot (see next commit).

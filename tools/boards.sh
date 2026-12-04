@@ -4,7 +4,7 @@
 
 declare -A BOARD_MAC=(
   [E1]="20:6E:F1:0A:73:9C"  # car, primary
-  [E2]="20:6E:F1:08:64:7C"  # car, standby
+  [E2]="20:6E:F1:09:69:3C"  # car, standby
   [G1]="20:6E:F1:09:B1:B4"  # gamepad, main
   [G2]="20:6E:F1:08:66:B4"  # gamepad, backup
 )

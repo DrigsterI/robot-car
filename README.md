@@ -257,7 +257,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | Battery | 2 × 18650 Li-ion **in series (2S)**: 6.0–8.4 V, 7.4 V nominal |
 | DC-DC converter | Adjustable step-down (buck) module, pins **IN+, GND, VO+, EN**, set to **5 V** output. Replaced on 2026-12-03 after a short; a new one must be set to 5.0 V before connecting anything |
 | Motor drivers | 2 × TB6612FNG module (board marked TB408A2) |
-| Boards | E1 base MAC `20:6e:f1:0a:73:9c` (radio `…:9d`; replaced 2026-12-04, the first E1 stopped showing up on USB), E2 `20:6e:f1:08:64:7c` (radio = base), G1 `20:6e:f1:09:b1:b4`, G2 `20:6e:f1:08:66:b4` |
+| Boards | E1 base MAC `20:6e:f1:0a:73:9c` (radio `…:9d`; replaced 2026-12-04, the first E1 stopped showing up on USB), E2 `20:6e:f1:09:69:3c` (radio = base; replaced 2026-12-04, the first E2 died), G1 `20:6e:f1:09:b1:b4`, G2 `20:6e:f1:08:66:b4` |
 
 ```
 2S 18650 (6.0–8.4 V) ──► Buck IN+ … VO+ (5 V out) ─┬──► E1 5V, E2 5V

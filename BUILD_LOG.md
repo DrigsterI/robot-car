@@ -98,7 +98,13 @@ The design itself is in the README; this file records the state of the real car.
 
 ### Open
 - [x] Check that unpowered E2 = relay off.
-- [ ] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
+- [x] Connect driver 2's outputs to the motors (AO1 to AO1, AO2 to AO2, BO1 to BO1, BO2 to BO2).
+- [x] VM stays on the battery; README updated.
 - [ ] Full failover tests on battery (README, "Testing the failover"), incl. simulated radio loss.
 - [ ] Check that unpowered E2 = relay off.
 - [ ] Then the steps from 2026-12-03 "Open": 5V ↔ GND check, relay check, UART link, driver 2 outputs, failover tests.
+
+### On battery
+
+- Driver 2's outputs connected to the motors, in parallel with driver 1.
+- First test on battery (no USB, both 5V on the rail): reported working.

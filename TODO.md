@@ -26,7 +26,7 @@ One joystick remote, two controllers on the car; the standby takes over when the
 - [x] Check that unpowered E2 = relay off; E1 then drives on driver 1
 - [x] Check the UART link: frames in both directions; E1 drives, E2 standby, relay off
 - [x] E1 unplugged → E2 takes over, relay on, driver 1 STBY 0 V, driver 2 STBY ≈ 2.8 V (2026-12-04)
-- [ ] Connect driver 2's outputs to the motors, only after the relay check
+- [x] Connect driver 2's outputs to the motors, only after the relay check
 - [ ] Run the failover tests in the README; check with a multimeter that only one STBY is ever high
 
 ---
@@ -90,6 +90,6 @@ One joystick remote, two controllers on the car; the standby takes over when the
 
 - [ ] 🔴 Protected 18650 cells or a 2S BMS, plus a fuse and a power switch on the battery output.
 - [ ] 🔴 Set the buck converter to 5.0 V with a multimeter **before** connecting E1.
-- [ ] 🟡 ≥ 470 µF capacitor on the 5 V rail near the TB6612 VM pin.
+- [ ] 🟡 ≥ 470 µF capacitor (≥ 16 V) across VM and GND near the TB6612s.
 - [ ] 🟡 Don't power E1 from USB-C and the 5 V pin at the same time while flashing.
 - [x] ~~Pull-up resistor (10 kΩ to 5 V/VCC) on the relay IN pin~~ **Don't:** S is connected to E2 GPIO22, and ESP pins take 3.3 V max. Not needed for the Keyes_SR1y module.

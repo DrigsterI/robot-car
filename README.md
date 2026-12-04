@@ -227,7 +227,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 
 | Connection | Notes |
 |---|---|
-| Driver 1 and driver 2 **VM** → buck 5 V | |
+| Driver 1 and driver 2 **VM** → battery + (buck **IN+**, 6.0–8.4 V) | TB6612 VM takes 2.5–13.5 V. Motor current stays off the 5 V rail |
 | **AO1/AO2 → right motor, BO1/BO2 → left motor**, on *both* drivers, in parallel | Same polarity on both: driver 1 AO1 and driver 2 AO1 go to the same motor wire |
 | Relay module **+ → 5 V**, **− → GND**, **S → E2 GPIO22** | Keyes_SR1y module with on-board transistor and diode (SRD-05VDC-SL-C relay). **Never pull S up to 5 V**: it's connected to an ESP pin (3.3 V max). |
 | Relay **COM ← 5 V through 6.6 kΩ** (2 × 3.3 kΩ in series) | Supplies STBY independently of both ESPs: with the 10 kΩ pull-down, the selected STBY sees 5 V × 10 / 16.6 ≈ **3.0 V** (TB6612 needs ≥ 2 V, max its 3.3 V supply) |
@@ -245,8 +245,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 
 ```
 2S 18650 (6.0–8.4 V) ──► Buck IN+ … VO+ (5 V out) ─┬──► E1 5V, E2 5V
-        │                                           ├──► driver 1 VM, driver 2 VM
-        │                                           ├──► relay module VCC
+        ├──► driver 1 VM, driver 2 VM (battery V)   ├──► relay module VCC
         │                                           └──► 3.3 kΩ ── 3.3 kΩ ──► relay COM
         └── 10 kΩ ──┬── E1 GPIO0 (battery voltage)
                     └── 3.3 kΩ ── GND
@@ -256,23 +255,22 @@ Battery − ─── Buck GND ─── E1/E2 GND ─── driver GNDs ──�
 - **Tune the buck converter to 5.0 V with a multimeter before connecting anything.**
 - **Never power a board from USB-C and the 5 V pin at the same time** unless it has a protection diode. Disconnect the battery while flashing.
 - **The cells have no protection.** Use protected cells or a 2S BMS, and charge externally. Don't let a cell drop below about 3.0 V.
-- **Add a capacitor on the 5 V rail** (≥ 470 µF near the drivers' VM). Motor start-up spikes can reset the ESPs.
+- **Add a capacitor across the drivers' VM and GND** (≥ 470 µF, rated ≥ 16 V). Motor start-up spikes pull the battery down and can reset the ESPs through the buck.
 - The battery divider draws about 0.6 mA all the time; a power switch on the battery stops that.
 - **The divider takes the battery voltage**: its top end goes to the buck's **IN+** (battery +), not to VO+. On VO+ it would always read about 5 V.
 
 #### Power wiring (5 V and GND)
 
-Use the breadboard's long red (+) and blue (−) rails as the 5 V and GND bus. If you use rails on several breadboards, or a rail is split in the middle, bridge them (red to red, blue to blue). **Nothing from the battery goes on the 5 V rail**, and **3V3 never goes on a rail**: each ESP's 3V3 feeds only its own driver.
+Use the breadboard's long red (+) and blue (−) rails as the 5 V and GND bus. If you use rails on several breadboards, or a rail is split in the middle, bridge them (red to red, blue to blue). **Nothing from the battery goes on the 5 V rail** (the drivers' VM is wired to battery + directly, not via a rail), and **3V3 never goes on a rail**: each ESP's 3V3 feeds only its own driver.
 
 | 5 V wire | From | To |
 |---|---|---|
 | 1 | Buck **VO+** | 5 V rail |
 | 2 | 5 V rail | E1 **5V** |
 | 3 | 5 V rail | E2 **5V** |
-| 4 | 5 V rail | Driver 1 **VM** |
-| 5 | 5 V rail | Driver 2 **VM** |
-| 6 | 5 V rail | Relay **+** |
-| 7 | 5 V rail | First 3.3 kΩ of the relay COM chain |
+| 4 | 5 V rail | Relay **+** |
+| 5 | 5 V rail | First 3.3 kΩ of the relay COM chain |
+| – | Battery + (buck **IN+**) | Driver 1 **VM** and driver 2 **VM** (not the 5 V rail) |
 
 | GND wire | From | To |
 |---|---|---|

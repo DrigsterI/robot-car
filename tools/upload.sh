@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: tools/upload.sh <E1|E2|G1|MAC> <sketch> [extra arduino-cli args...]
+# Usage: tools/upload.sh <E1|E2|G1|G2|MAC> <sketch> [extra arduino-cli args...]
 # Compiles and uploads <sketch> to the named board, found by its MAC, so the
 # wrong board can't be flashed when several are plugged in.
 set -e

@@ -164,7 +164,7 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(
         lastStatusOkMs = Date.now();
         el('st-control').textContent = 'Control: ' + s.control;
         el('st-motors').textContent = 'Motors: ' + s.motors;
-        el('st-gamepad').textContent = 'Gamepad: ' + (s.gamepad ? 'connected' : 'none');
+        el('st-gamepad').textContent = 'Gamepad: ' + s.gamepad;
         // E1 serves this page; while E2 drives, web commands can't reach the motors.
         const e2Drives = s.driver === 'E2';
         el('st-driver').textContent = 'Driver: ' + s.driver + (e2Drives ? ' (web control off)' : '');

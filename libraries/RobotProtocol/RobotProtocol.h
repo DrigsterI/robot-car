@@ -8,8 +8,14 @@
 // ESP-NOW and the car's Wi-Fi network share this channel.
 constexpr uint8_t RADIO_CHANNEL = 6;
 
-// The gamepad (G1): its base/station MAC. The car only accepts packets from it.
-constexpr uint8_t GAMEPAD_MAC[6] = {0x20, 0x6e, 0xf1, 0x09, 0xb1, 0xb4};
+// The gamepads: base/station MACs. The car only accepts packets from these.
+// G1 is in charge at the start; G2 (same HandheldGamepad firmware) takes over
+// when G1's packets stop arriving and keeps control until G2 itself is lost.
+constexpr uint8_t GAMEPAD_COUNT = 2;
+constexpr uint8_t GAMEPAD_MACS[GAMEPAD_COUNT][6] = {
+    {0x20, 0x6e, 0xf1, 0x09, 0xb1, 0xb4},  // G1, main
+    {0x20, 0x6e, 0xf1, 0x08, 0x66, 0xb4},  // G2, backup
+};
 
 // The car has two controllers running the same RobotMain firmware.
 // E1 = primary: drives by default, hosts the web page (Wi-Fi soft AP).

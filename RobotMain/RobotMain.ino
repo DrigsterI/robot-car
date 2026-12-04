@@ -26,12 +26,12 @@
 
 const char *WIFI_NAME = "Robot-Car";
 const char *WIFI_PASSWORD = "robotcar123";
-// Only packets from GAMEPAD_MAC (RobotProtocol.h) are accepted. The car logs
+// Only packets from GAMEPAD_MACS (RobotProtocol.h) are accepted. The car logs
 // the MAC of every rejected sender, to make a replacement gamepad easy to add.
 const unsigned long REJECTED_LOG_INTERVAL_MS = 5000;
 const unsigned long STATUS_INTERVAL_MS = 2000;
 const unsigned long STARTUP_SERIAL_WAIT_MS = 1500;
-const unsigned long REMOTE_TIMEOUT_MS = 450;
+const unsigned long REMOTE_TIMEOUT_MS = 450;  // No packet for this long: gamepad lost.
 const unsigned long WEB_TIMEOUT_MS = 500;
 
 // ---- Pins -------------------------------------------------------------------
@@ -97,7 +97,8 @@ const char *roleName() {
 
 // ---- Shared state -------------------------------------------------------------
 // Written by controlTask, read by loop() for the LED, status line and web page.
-volatile bool remoteActive = false;   // Gamepad packets arriving.
+volatile bool remoteActive = false;   // A gamepad is in control (packets arriving).
+volatile int8_t controllingGamepad = -1;  // 0 = G1, 1 = G2, -1 = none.
 volatile bool webInControl = false;   // Web page is driving (E1 only).
 volatile bool isActive = false;       // This controller's commands reach the motors.
 volatile bool relayEngaged = false;   // E2: relay on, driver 2 enabled.
@@ -238,7 +239,7 @@ struct RemotePacket {
   ControlPacket control;
   unsigned long receivedAtMs;
 };
-QueueHandle_t remoteQueue;
+QueueHandle_t remoteQueues[GAMEPAD_COUNT];  // Latest packet of each gamepad.
 
 // Written by onRemotePacket (Wi-Fi task), logged by loop().
 volatile uint32_t rejectedPacketCount = 0;
@@ -249,7 +250,11 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
   // Test build: simulate this controller losing the gamepad (radio failure).
   if (millis() > IGNORE_GAMEPAD_AFTER_MS) return;
 #endif
-  if (memcmp(info->src_addr, GAMEPAD_MAC, 6) != 0) {
+  int gamepad = -1;
+  for (int i = 0; i < GAMEPAD_COUNT; i++) {
+    if (memcmp(info->src_addr, GAMEPAD_MACS[i], 6) == 0) gamepad = i;
+  }
+  if (gamepad < 0) {
     memcpy(lastRejectedMac, info->src_addr, 6);
     rejectedPacketCount = rejectedPacketCount + 1;
     return;
@@ -259,7 +264,7 @@ void onRemotePacket(const esp_now_recv_info_t *info, const uint8_t *data, int le
   memcpy(&packet.control, data, sizeof(ControlPacket));
   if (!isValidPacket(packet.control)) return;
   packet.receivedAtMs = millis();
-  xQueueOverwrite(remoteQueue, &packet);
+  xQueueOverwrite(remoteQueues[gamepad], &packet);
 }
 
 // ---- Web input (E1) -------------------------------------------------------------
@@ -434,6 +439,12 @@ bool readLinkFrames(uint8_t &flags) {
 void controlTask(void *) {
   esp_task_wdt_add(nullptr);
 
+  struct Gamepad {
+    bool alive = false;            // Packets arriving.
+    unsigned long lastPacketMs = 0;
+    int8_t throttle = 0;
+    int8_t steering = 0;
+  } gamepads[GAMEPAD_COUNT];
   int8_t remoteThrottle = 0;
   int8_t remoteSteering = 0;
   unsigned long lastRemotePacketMs = 0;
@@ -448,23 +459,46 @@ void controlTask(void *) {
     esp_task_wdt_reset();
     unsigned long now = millis();
 
-    // -- Gamepad
-    RemotePacket packet;
-    if (remoteQueue != nullptr && xQueueReceive(remoteQueue, &packet, 0) == pdTRUE &&
-        now - packet.receivedAtMs <= REMOTE_TIMEOUT_MS) {
-      if (!remoteActive) Serial.println("Gamepad connected");
-      remoteActive = true;
-      lastRemotePacketMs = packet.receivedAtMs;
-      remoteThrottle = packet.control.throttle;
-      remoteSteering = packet.control.steering;
-    }
-    if (remoteActive && now - lastRemotePacketMs > REMOTE_TIMEOUT_MS) {
-      remoteActive = false;
-      if ((remoteThrottle != 0 || remoteSteering != 0) && isActive) {
-        safetyStopCount = safetyStopCount + 1;
+    // -- Gamepads
+    for (int i = 0; i < GAMEPAD_COUNT; i++) {
+      Gamepad &pad = gamepads[i];
+      RemotePacket packet;
+      if (remoteQueues[i] != nullptr && xQueueReceive(remoteQueues[i], &packet, 0) == pdTRUE &&
+          now - packet.receivedAtMs <= REMOTE_TIMEOUT_MS) {
+        if (!pad.alive) Serial.printf("Gamepad G%d connected\n", i + 1);
+        pad.alive = true;
+        pad.lastPacketMs = packet.receivedAtMs;
+        pad.throttle = packet.control.throttle;
+        pad.steering = packet.control.steering;
       }
+      if (pad.alive && now - pad.lastPacketMs > REMOTE_TIMEOUT_MS) {
+        pad.alive = false;
+        if (i == controllingGamepad && (pad.throttle != 0 || pad.steering != 0) && isActive) {
+          safetyStopCount = safetyStopCount + 1;
+        }
+        pad.throttle = pad.steering = 0;
+        Serial.printf("Gamepad G%d signal lost\n", i + 1);
+      }
+    }
+
+    // The gamepad in control keeps it until its own packets stop: G2 takes
+    // over when G1 is lost and stays in control when G1 comes back (and the
+    // other way round). With neither in control, G1 is preferred.
+    int8_t controller = controllingGamepad;
+    if (controller >= 0 && !gamepads[controller].alive) controller = -1;
+    if (controller < 0) controller = gamepads[0].alive ? 0 : gamepads[1].alive ? 1 : -1;
+    if (controller != controllingGamepad) {
+      if (controller < 0) Serial.println("No gamepad in control");
+      else Serial.printf("Gamepad G%d in control\n", controller + 1);
+      controllingGamepad = controller;
+    }
+    remoteActive = controller >= 0;
+    if (remoteActive) {
+      remoteThrottle = gamepads[controller].throttle;
+      remoteSteering = gamepads[controller].steering;
+      lastRemotePacketMs = gamepads[controller].lastPacketMs;
+    } else {
       remoteThrottle = remoteSteering = 0;
-      Serial.println("Gamepad signal lost");
     }
 
     // -- Link to the other controller
@@ -597,6 +631,11 @@ void handleRoot() {
   server.send_P(200, "text/html; charset=utf-8", WEB_PAGE);
 }
 
+const char *gamepadName() {
+  int8_t pad = controllingGamepad;
+  return pad == 0 ? "G1" : pad == 1 ? "G2" : "none";
+}
+
 const char *controlSource() {
   if (!isActive) return "standby";
   if (webInControl) return "web";
@@ -625,7 +664,7 @@ void printStatus() {
                 "link=%lub/%luf battery=%.2fV(%s) takeovers=%lu safetyStops=%lu rejected=%lu "
                 "uptime=%lus\n",
                 roleName(), enabledDriver(), peerState(), controlSource(),
-                motorsText(), remoteActive ? "connected" : "none",
+                motorsText(), gamepadName(),
                 (unsigned long)linkBytesReceived, (unsigned long)linkFramesReceived, batteryVolts, batteryEmpty ? "empty" : batteryStateName(),
                 (unsigned long)takeoverCount, (unsigned long)safetyStopCount,
                 (unsigned long)rejectedPacketCount, millis() / 1000);
@@ -636,10 +675,10 @@ void handleStatus() {
   char json[360];
   snprintf(json, sizeof(json),
            "{\"role\":\"%s\",\"driver\":\"%s\",\"peer\":\"%s\",\"control\":\"%s\","
-           "\"motors\":\"%s\",\"gamepad\":%s,\"battery\":%.2f,\"batteryState\":\"%s\","
+           "\"motors\":\"%s\",\"gamepad\":\"%s\",\"battery\":%.2f,\"batteryState\":\"%s\","
            "\"takeovers\":%lu,\"safetyStops\":%lu,\"rejected\":%lu,\"uptime\":%lu}",
            roleName(), enabledDriver(), peerState(), controlSource(),
-           motorsText(), remoteActive ? "true" : "false", batteryVolts,
+           motorsText(), gamepadName(), batteryVolts,
            batteryEmpty ? "empty" : batteryStateName(), (unsigned long)takeoverCount,
            (unsigned long)safetyStopCount, (unsigned long)rejectedPacketCount, millis() / 1000);
   server.sendHeader("Cache-Control", "no-store");
@@ -688,8 +727,12 @@ void setup() {
   }
   esp_wifi_set_ps(WIFI_PS_NONE);
 
-  remoteQueue = xQueueCreate(1, sizeof(RemotePacket));
-  if (remoteQueue != nullptr && esp_now_init() == ESP_OK) {
+  bool queuesReady = true;
+  for (int i = 0; i < GAMEPAD_COUNT; i++) {
+    remoteQueues[i] = xQueueCreate(1, sizeof(RemotePacket));
+    queuesReady = queuesReady && remoteQueues[i] != nullptr;
+  }
+  if (queuesReady && esp_now_init() == ESP_OK) {
     esp_now_register_recv_cb(onRemotePacket);
     Serial.println("Gamepad receiver ready");
   } else {

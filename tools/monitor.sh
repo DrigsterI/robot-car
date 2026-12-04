@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: tools/monitor.sh <E1|E2|G1|MAC> [seconds]
+# Usage: tools/monitor.sh <E1|E2|G1|G2|MAC> [seconds]
 # Prints a board's serial output. Keeps reading across board resets (the
 # port disappears for a moment when the board restarts). Default: until Ctrl+C.
 cd "$(dirname "$0")/.."

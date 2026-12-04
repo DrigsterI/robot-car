@@ -1,25 +1,26 @@
 # Robot Car
 
-A two-wheeled robot car with **redundant control**: one joystick remote and **two controllers on the car**. If the active controller fails or loses communication, the standby controller takes over automatically. The **two motor drivers are never enabled at the same time**.
+A two-wheeled robot car with **redundant control**: **two joystick remotes** and **two controllers on the car**. If the active controller fails or loses communication, the standby controller takes over automatically; if the gamepad in control fails, the other gamepad takes over. The **two motor drivers are never enabled at the same time**.
 
 | Board | Role | Firmware |
 |---|---|---|
-| **G1** | Handheld gamepad (joystick) | `HandheldGamepad` |
+| **G1** | Handheld gamepad (joystick), **main** | `HandheldGamepad` |
+| **G2** | Handheld gamepad, **backup**: takes over when G1 fails | `HandheldGamepad` (same firmware; picks its stick calibration by MAC) |
 | **E1** | Car controller, **primary**: drives by default, hosts the web page | `RobotMain` |
 | **E2** | Car controller, **standby**: takes over when E1 fails | `RobotMain` (same firmware; the role comes from the board's MAC) |
 
 You can drive with the gamepad (ESP-NOW radio, no router needed), or from a phone/laptop on E1's own Wi-Fi network.
 
-**Build status:** E2, driver 2, the relay and the UART link are wired; E2 isn't flashed yet and the failover hasn't been tested. Details, measurements and open steps: [`BUILD_LOG.md`](BUILD_LOG.md).
+**Build status:** everything is wired and the failover tests pass on battery. Details, measurements and open steps: [`BUILD_LOG.md`](BUILD_LOG.md).
 
 ```
 robot-car/
   RobotMain/RobotMain.ino              # firmware for both car controllers (E1 and E2)
   RobotMain/web_page.h                 # E1's control web page (HTML/CSS/JS)
-  HandheldGamepad/HandheldGamepad.ino  # firmware for the gamepad (G1)
+  HandheldGamepad/HandheldGamepad.ino  # firmware for both gamepads (G1 and G2)
   JoystickCalibration/                 # one-off tool: measures the stick, suggests thresholds
   libraries/RobotProtocol/             # shared: channel, MACs, packet
-  tools/upload.sh, tools/monitor.sh    # upload to / read from a board by name (E1, E2, G1)
+  tools/upload.sh, tools/monitor.sh    # upload to / read from a board by name (E1, E2, G1, G2)
   .vscode/tasks.json                   # VSCodium build / upload / monitor tasks
 ```
 
@@ -29,7 +30,7 @@ robot-car/
 
 ```
                  ESP-NOW (every 30 ms, to both)
-        G1 ─────────────────┬──────────────────┐
+      G1, G2 ───────────────┬──────────────────┐
                             ▼                  ▼
                            E1 ◄── UART link ──► E2
                         (primary)  20 ms    (standby)
@@ -63,6 +64,20 @@ E1 and E2 send each other a 4-byte status frame every 20 ms over UART: *alive*, 
 | Battery empty (measured by E1) | E1 tells E2 over the link; **neither** drives until restart |
 
 Switch conditions must hold for 100 ms, and the relay switches at most once per second, so a short glitch can't make it flip back and forth.
+
+"Hears the gamepad" means *either* gamepad, so the controller failover and the gamepad failover work independently.
+
+### Which gamepad drives
+
+Each controller decides for itself, from the packets it receives:
+
+| Situation | Result |
+|---|---|
+| Start, both gamepads on | **G1** is in control; G2's stick does nothing |
+| **G1 fails** (no packets for 450 ms) | **G2 takes over** |
+| G1 comes back while G2 is in control | **G2 keeps control** until G2 itself is lost |
+| The gamepad in control fails, the other is alive | The other takes over |
+| Neither gamepad is heard | The car stops |
 
 ### What makes it safe
 
@@ -99,7 +114,7 @@ The car mixes throttle and steering into the wheel speeds, so it can turn while 
 | Role | Read from the board's base MAC at boot: `PRIMARY_BASE_MAC` = E1, anything else = E2. |
 | Wi-Fi (E1) | Creates the network **`Robot-Car`**, password **`robotcar123`**, on channel 6. E2 has no network of its own. |
 | Web control (E1) | Open **http://192.168.4.1**. Hold an arrow button or a **W/A/S/D** key to drive. **Space** or **STOP** stops. |
-| Gamepad receiver | **Only accepts packets from G1's MAC address** (`GAMEPAD_MAC`), and ignores anything with the wrong ID byte, version or length. Rejected senders are logged at most every 5 s, with their MAC. |
+| Gamepad receiver | **Only accepts packets from G1's and G2's MAC addresses** (`GAMEPAD_MACS`), and ignores anything with the wrong ID byte, version or length. Rejected senders are logged at most every 5 s, with their MAC. Logs `Gamepad G2 in control` etc. when control changes. |
 | Who's in control | **The web page wins** on E1: while web commands arrive, the gamepad's movement commands are ignored. |
 | Motor control | TB6612FNG. Speed by **20 kHz PWM on the direction inputs** (AIN/BIN; PWMA/PWMB stay tied to 3V3): one input HIGH, the other PWMed, so the motor alternates between driving and braking. Any non-zero speed starts at **20 % duty** (`MOTOR_MIN_DUTY_PERCENT`, the motors don't turn below it). |
 | Mixing | Left = throttle + steering, right = throttle − steering. If one wheel would need more than 100 %, both are scaled down together. |
@@ -120,12 +135,12 @@ STATUS role=E1/primary driver=E1 peer=standby,gamepad control=gamepad motors=sto
 | `peer` | The other controller: `lost`, or `active`/`standby` plus `gamepad` if it hears the gamepad |
 | `control` | `standby` (this controller isn't driving), `web`, `gamepad` or `none` |
 | `motors` | What this controller's motor pins do: `stop`, or the wheel speeds, e.g. `L+80/R+45` (−100…100) |
-| `gamepad` | `connected` if packets from G1 arrived in the last 450 ms |
+| `gamepad` | The gamepad in control: `G1`, `G2` or `none` (see "Which gamepad drives") |
 | `link` | Link bytes / valid frames received from the other controller since boot. `0b` = nothing arrives (wire or pin); bytes without frames = garbled |
 | `battery` | Voltage and state: `none`, `ok`, `low` or `empty` |
 | `takeovers` | (E2) how often E2 has taken over |
 | `safetyStops` | How often the motors were stopped because commands stopped arriving |
-| `rejected` | ESP-NOW packets dropped because they weren't from G1 |
+| `rejected` | ESP-NOW packets dropped because they weren't from G1 or G2 |
 
 #### Battery monitoring (E1)
 
@@ -176,7 +191,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | 🔴 Blinking red | Battery empty: motors disabled until restart |
 | Any color, flickering off once a second | Battery low |
 
-| Gamepad (G1) | Meaning |
+| Gamepad (G1, G2) | Meaning |
 |---|---|
 | 🟢 Green | At least one controller receiving, stick centered |
 | 🩵 Cyan | At least one controller receiving, stick pushed |
@@ -241,7 +256,7 @@ The page polls `/status` every 500 ms. It shows **Disconnected** (controls greye
 | Battery | 2 × 18650 Li-ion **in series (2S)**: 6.0–8.4 V, 7.4 V nominal |
 | DC-DC converter | Adjustable step-down (buck) module, pins **IN+, GND, VO+, EN**, set to **5 V** output. Replaced on 2026-12-03 after a short; a new one must be set to 5.0 V before connecting anything |
 | Motor drivers | 2 × TB6612FNG module (board marked TB408A2) |
-| Boards | E1 base MAC `20:6e:f1:0a:73:9c` (radio `…:9d`; replaced 2026-12-04, the first E1 stopped showing up on USB), E2 `20:6e:f1:08:64:7c` (radio = base), G1 `20:6e:f1:09:b1:b4` |
+| Boards | E1 base MAC `20:6e:f1:0a:73:9c` (radio `…:9d`; replaced 2026-12-04, the first E1 stopped showing up on USB), E2 `20:6e:f1:08:64:7c` (radio = base), G1 `20:6e:f1:09:b1:b4`, G2 `20:6e:f1:08:66:b4` |
 
 ```
 2S 18650 (6.0–8.4 V) ──► Buck IN+ … VO+ (5 V out) ─┬──► E1 5V, E2 5V
@@ -286,7 +301,9 @@ Use the breadboard's long red (+) and blue (−) rails as the 5 V and GND bus. I
 
 **Before the first power-up**, unpowered, on the 200 Ω range: 5V ↔ GND, E1 3V3 ↔ GND and E2 3V3 ↔ GND must **not** read about 0 Ω. A GND wire landing on a 5V pin (this happened once) shorts the buck converter.
 
-### Handheld gamepad (G1)
+### Handheld gamepads (G1, G2)
+
+Both are wired the same.
 
 | ESP32-C6 pin | Connects to | Notes |
 |---|---|---|
@@ -345,6 +362,7 @@ arduino-cli core install esp32:esp32
 tools/upload.sh E1 RobotMain
 tools/upload.sh E2 RobotMain
 tools/upload.sh G1 HandheldGamepad
+tools/upload.sh G2 HandheldGamepad
 tools/monitor.sh E2          # serial output, follows resets; Ctrl+C to stop
 ```
 
@@ -379,12 +397,12 @@ Last calibration (stick on 3V3): center X=1619 Y=1598, noise 20/44, range X 0..3
 ## Caveats
 
 1. **The right motor is wired reversed.** `RIGHT_MOTOR_DIRECTION = -1` makes up for it, on both controllers. Both drivers must be wired with the same polarity.
-2. **Weak authentication.** Only G1's MAC is accepted, but a MAC can be faked. Anyone with the Wi-Fi password can use the web page.
+2. **Weak authentication.** Only G1's and G2's MACs are accepted, but a MAC can be faked. Anyone with the Wi-Fi password can use the web page.
 3. **PWM on the direction inputs.** PWMA/PWMB are tied to 3V3, so speed is set on AIN/BIN instead. It works, but wiring PWMA/PWMB to GPIOs would allow the usual TB6612 PWM.
-4. **Shared settings need all boards uploaded.** After changing `RobotProtocol.h` (channel, MACs, packet format), upload E1, E2 and G1.
+4. **Shared settings need all boards uploaded.** After changing `RobotProtocol.h` (channel, MACs, packet format), upload E1, E2, G1 and G2.
 5. **Builds need `--libraries libraries`** (the tasks and `tools/upload.sh` pass it).
 6. **Let go of the stick at power-on.** Otherwise the gamepad waits (yellow) until it's released.
-7. **To replace a board**, put its MAC into `RobotProtocol.h` (`GAMEPAD_MAC`, `PRIMARY_BASE_MAC` / `PRIMARY_RADIO_MAC`, `STANDBY_RADIO_MAC`) and `tools/boards.sh`. Each controller prints its radio MAC at boot.
+7. **To replace a board**, put its MAC into `RobotProtocol.h` (`GAMEPAD_MACS`, `PRIMARY_BASE_MAC` / `PRIMARY_RADIO_MAC`, `STANDBY_RADIO_MAC`) and `tools/boards.sh`. Each controller prints its radio MAC at boot.
 
 ### Fixed
 
